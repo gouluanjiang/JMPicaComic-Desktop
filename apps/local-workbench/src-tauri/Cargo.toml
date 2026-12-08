@@ -1,6 +1,6 @@
 [package]
 name = "mangamonitor-workbench-preview"
-version = "1.4.1"
+version = "1.4.2"
 description = "MangaMonitor desktop application for browsing, reading and local ZIP downloads"
 edition = "2021"
 rust-version = "1.98.1"
@@ -41,6 +41,13 @@ dunce = "=1.0.5"
 windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
 windows-core = "=0.61.2"
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+
+# Release builds only (the desktop EXE and installer; tests and debug builds are unchanged).
+# Thin LTO lets the optimizer inline across crates (image decode/encode, hashing, JSON) at a
+# moderate link-time cost that fits the CI build budget. Unwinding stays on: CPU workers
+# report a panic as a task error instead of ending the process.
+[profile.release]
+lto = "thin"
 
 [dev-dependencies]
 image = { version = "=0.25.5", default-features = false, features = ["png"] }

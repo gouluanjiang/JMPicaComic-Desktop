@@ -39,6 +39,7 @@ static ROOT_GATES: OnceLock<Mutex<HashMap<PathBuf, Weak<RootState>>>> = OnceLock
 struct RootState {
     gate: Arc<Mutex<()>>,
     discovery_read: Arc<Mutex<crate::discovery_journal::DiscoveryReadCache>>,
+    download_proofs: Arc<Mutex<crate::downloads::ProofMemo>>,
 }
 
 fn root_gate(root: &Path) -> Result<Arc<RootState>> {
@@ -129,6 +130,8 @@ pub struct WorkbenchStore {
     document_cache: Mutex<DocumentCache>,
     pub(crate) discovery_index: Mutex<Option<crate::discovery_journal::DiscoveryIndexCache>>,
     pub(crate) discovery_read: Arc<Mutex<crate::discovery_journal::DiscoveryReadCache>>,
+    // Acquired only while local_lock is held.
+    pub(crate) download_proofs: Arc<Mutex<crate::downloads::ProofMemo>>,
     // Keep the per-root cache alive across short-lived account-service handles.
     _root_state: Arc<RootState>,
     // Windows handles keep ancestors from being renamed/replaced while the store is open.
@@ -146,6 +149,7 @@ impl WorkbenchStore {
             document_cache: Mutex::new(DocumentCache::default()),
             discovery_index: Mutex::new(None),
             discovery_read: Arc::clone(&shared.discovery_read),
+            download_proofs: Arc::clone(&shared.download_proofs),
             _root_state: shared,
             _directory_handles: directory_handles,
         })
@@ -310,24 +314,29 @@ impl WorkbenchStore {
             .checked_add(1)
             .filter(|revision| *revision <= MAX_SAFE_INTEGER)
             .ok_or(StoreError::new("REVISION_EXHAUSTED"))?;
+        let mut value = value;
+        let parts = value.detach_parts(self)?;
         let envelope = Envelope {
             schema_version: 1,
             revision,
             value,
         };
-        let bytes =
-            serde_json::to_vec(&envelope).map_err(|_| StoreError::new("VALIDATION_FAILED"))?;
-        if bytes.len() > maximum {
-            return Err(StoreError::new("DOCUMENT_TOO_LARGE"));
-        }
-        if let Err(error) = self.atomic_replace(name, &bytes) {
-            self.forget_document(name);
-            return Err(error);
-        }
-        let document = Document {
-            revision,
-            value: envelope.value,
-        };
+        let encoded =
+            serde_json::to_vec(&envelope).map_err(|_| StoreError::new("VALIDATION_FAILED"));
+        let mut value = envelope.value;
+        let written = encoded.and_then(|bytes| {
+            if bytes.len() > maximum {
+                return Err(StoreError::new("DOCUMENT_TOO_LARGE"));
+            }
+            if let Err(error) = self.atomic_replace(name, &bytes) {
+                self.forget_document(name);
+                return Err(error);
+            }
+            Ok(bytes)
+        });
+        value.reattach_parts(self, parts, written.is_ok());
+        let bytes = written?;
+        let document = Document { revision, value };
         if matches!(name, LIBRARY | DOWNLOADS | crate::observations::FILE) {
             self.remember_document(name, bytes, Arc::new(document.clone()));
         }
@@ -444,6 +453,7 @@ impl WorkbenchStore {
         let mut envelope: Envelope<T> =
             serde_json::from_slice(&bytes).map_err(|_| StoreError::new("DOCUMENT_CORRUPT"))?;
         envelope.value.migrate()?;
+        envelope.value.attach_parts(self)?;
         if envelope.schema_version != 1
             || envelope.revision == 0
             || envelope.revision > MAX_SAFE_INTEGER

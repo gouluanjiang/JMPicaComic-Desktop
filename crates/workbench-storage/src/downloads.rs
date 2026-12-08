@@ -1,18 +1,24 @@
 //! Fixed private desktop download ledger. Never stores credentials or source URLs.
 use crate::{
-    model::ValidatedDocument,
+    model::{DetachedParts, ValidatedDocument},
     store::{
         check_directory_tree, check_open_regular, check_optional_regular, ensure_directory_tree,
-        safe_options,
+        read_regular_bounded, safe_options,
     },
     Document, LibraryRoot, Result, Source, StoreError, WorkbenchStore, MAX_SAFE_INTEGER,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::File,
     path::{Path, PathBuf},
+    sync::Arc,
 };
+
+mod proofs;
+pub(crate) use proofs::ProofMemo;
+use proofs::{attach_proofs, detach_proofs, reattach_proofs};
 
 pub const MAX_DOWNLOAD_TASKS: usize = 500;
 /// Abandoned tasks retain their staging proofs until explicit cleanup succeeds.
@@ -219,6 +225,10 @@ pub struct DownloadRecord {
     pub output_identity: Option<String>,
     pub output_files: Vec<DownloadFile>,
     pub output_manifest_hash: Option<String>,
+    /// Stored form only: the SHA-256 of this task's proof file, which then holds
+    /// its checkpointJson, stagingReportJson and outputFiles. Always None in memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof_file: Option<String>,
 }
 fn is_false(value: &bool) -> bool {
     !*value
@@ -256,7 +266,7 @@ pub struct DownloadsDocument {
 impl Default for DownloadsDocument {
     fn default() -> Self {
         Self {
-            version: 2,
+            version: 3,
             tasks: Vec::new(),
             history_evidence: Vec::new(),
         }
@@ -266,12 +276,18 @@ fn hash(v: &str) -> bool {
     crate::library_hash_is_valid(v)
 }
 fn json(v: &Option<String>, limit: usize) -> bool {
-    v.as_ref()
-        .is_none_or(|v| v.len() <= limit && serde_json::from_str::<serde_json::Value>(v).is_ok())
+    // Checks syntax only; nothing is built from the text here.
+    v.as_ref().is_none_or(|v| {
+        v.len() <= limit && serde_json::from_str::<serde::de::IgnoredAny>(v).is_ok()
+    })
 }
 impl ValidatedDocument for DownloadsDocument {
-    const VERSION: u32 = 2;
+    const VERSION: u32 = 3;
     fn migrate(&mut self) -> Result<()> {
+        // Proof files exist only from version three on.
+        if self.version < 3 && self.tasks.iter().any(|task| task.proof_file.is_some()) {
+            return Err(StoreError::new("DOWNLOAD_DOCUMENT_INVALID"));
+        }
         if self.version == 1 {
             // Version one never admitted this new state or more than 500 rows.
             if self.tasks.len() > MAX_DOWNLOAD_TASKS
@@ -284,11 +300,24 @@ impl ValidatedDocument for DownloadsDocument {
             }
             self.version = 2;
         }
+        if self.version == 2 {
+            // Same rows; the next write moves their proofs into proof files.
+            self.version = 3;
+        }
         Ok(())
+    }
+    fn attach_parts(&mut self, store: &WorkbenchStore) -> Result<()> {
+        attach_proofs(self, store)
+    }
+    fn detach_parts(&mut self, store: &WorkbenchStore) -> Result<DetachedParts> {
+        detach_proofs(self, store)
+    }
+    fn reattach_parts(&mut self, store: &WorkbenchStore, parts: DetachedParts, committed: bool) {
+        reattach_proofs(self, store, parts, committed);
     }
     fn validate(&self) -> Result<()> {
         let invalid = || StoreError::new("DOWNLOAD_DOCUMENT_INVALID");
-        if self.version != 2
+        if self.version != 3
             || self
                 .tasks
                 .iter()
@@ -372,8 +401,7 @@ impl ValidatedDocument for DownloadsDocument {
                             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
                 })
                 || t.library_entry_id.as_ref().is_some_and(|v| !hash(v))
-                || !json(&t.checkpoint_json, 8 * 1024 * 1024)
-                || !json(&t.staging_report_json, 12 * 1024 * 1024)
+                || t.proof_file.is_some()
                 || t.output_identity.as_ref().is_some_and(|v| !hash(v))
                 || t.output_manifest_hash.as_ref().is_some_and(|v| !hash(v))
                 || (t.zip_output && !t.destination.ends_with(".zip"))
@@ -384,20 +412,8 @@ impl ValidatedDocument for DownloadsDocument {
                         || file.size_bytes > MAX_SAFE_INTEGER
                         || !hash(&file.sha256)
                 })
-                || t.output_files.len() > MAX_DOWNLOAD_FILES + 202
             {
                 return Err(invalid());
-            }
-            let mut paths = HashSet::new();
-            for file in &t.output_files {
-                if !crate::library_relative_path_is_valid(&file.relative_path)
-                    || !paths.insert(file.relative_path.to_lowercase())
-                    || file.size_bytes == 0
-                    || file.size_bytes > MAX_SAFE_INTEGER
-                    || !hash(&file.sha256)
-                {
-                    return Err(invalid());
-                }
             }
             if t.phase == DownloadPhase::Abandoned && t.library_entry_id.is_some() {
                 return Err(invalid());
@@ -469,5 +485,196 @@ impl WorkbenchStore {
             file,
             _directories: directories,
         })
+    }
+}
+
+/// Most recent staging checkpoint of one task, kept in its own small file.
+///
+/// A running download records two checkpoints per page (the write intent, then the
+/// completed file). Writing them into downloads.json rewrote the whole ledger,
+/// including every completed task's proof, twice per page. This file carries the same
+/// checkpoint with the same durability (atomic replace with sync) at a size that does
+/// not depend on history; the ledger copy is refreshed less often by the caller.
+/// It is evidence for one task only: the task id, approval revision and target hash
+/// it was written for must all match the ledger record before it is used.
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DownloadCheckpointRecord {
+    pub version: u32,
+    pub task_id: String,
+    pub approval_revision: u64,
+    pub target_hash: String,
+    pub checkpoint_json: Option<String>,
+}
+impl Default for DownloadCheckpointRecord {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            task_id: String::new(),
+            approval_revision: 0,
+            target_hash: String::new(),
+            checkpoint_json: None,
+        }
+    }
+}
+const MAX_CHECKPOINT_RECORD_BYTES: usize = 9 * 1024 * 1024;
+impl ValidatedDocument for DownloadCheckpointRecord {
+    fn validate(&self) -> Result<()> {
+        let invalid = || StoreError::new("DOWNLOAD_DOCUMENT_INVALID");
+        if self.version != 1 {
+            return Err(StoreError::new("UNSUPPORTED_SCHEMA"));
+        }
+        if self.checkpoint_json.is_none() {
+            return if *self == Self::default() {
+                Ok(())
+            } else {
+                Err(invalid())
+            };
+        }
+        if !hash(&self.task_id)
+            || !hash(&self.target_hash)
+            || self.approval_revision == 0
+            || self.approval_revision > MAX_SAFE_INTEGER
+            || !json(&self.checkpoint_json, 8 * 1024 * 1024)
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+fn checkpoint_file(task_id: &str) -> Result<String> {
+    if !hash(task_id) {
+        return Err(StoreError::new("DOWNLOAD_TASK_NOT_FOUND"));
+    }
+    Ok(format!("download-checkpoint-{task_id}.json"))
+}
+impl WorkbenchStore {
+    /// The saved checkpoint for `task_id`, if any. Binding checks are the caller's.
+    pub fn read_download_checkpoint(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<DownloadCheckpointRecord>> {
+        let document = self.read::<DownloadCheckpointRecord>(
+            &checkpoint_file(task_id)?,
+            MAX_CHECKPOINT_RECORD_BYTES,
+        )?;
+        Ok(document
+            .value
+            .checkpoint_json
+            .is_some()
+            .then_some(document.value))
+    }
+    /// Durably replaces the task's checkpoint before returning.
+    pub fn write_download_checkpoint(&self, value: DownloadCheckpointRecord) -> Result<()> {
+        if value.checkpoint_json.is_none() {
+            return Err(StoreError::new("DOWNLOAD_DOCUMENT_INVALID"));
+        }
+        value.validate()?;
+        let name = checkpoint_file(&value.task_id)?;
+        let _local = self
+            .local_lock
+            .lock()
+            .map_err(|_| StoreError::new("STORE_UNAVAILABLE"))?;
+        let _file = self.acquire_lock()?;
+        let current: Document<DownloadCheckpointRecord> =
+            self.read_unlocked(&name, MAX_CHECKPOINT_RECORD_BYTES)?;
+        self.write_unlocked(&name, MAX_CHECKPOINT_RECORD_BYTES, current.revision, value)
+            .map(|_| ())
+    }
+    /// Removes the task's checkpoint file once the ledger holds everything it said.
+    /// Only this fixed private file name is ever removed; a missing file is success.
+    pub fn remove_download_checkpoint(&self, task_id: &str) -> Result<()> {
+        let name = checkpoint_file(task_id)?;
+        let _local = self
+            .local_lock
+            .lock()
+            .map_err(|_| StoreError::new("STORE_UNAVAILABLE"))?;
+        let _file = self.acquire_lock()?;
+        check_directory_tree(&self.root)?;
+        let path = self.root.join(&name);
+        if check_optional_regular(&path)?.is_none() {
+            return Ok(());
+        }
+        std::fs::remove_file(&path).map_err(|_| StoreError::new("STORE_WRITE_FAILED"))
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_record_tests {
+    use super::*;
+
+    fn record(id: char, json: &str) -> DownloadCheckpointRecord {
+        DownloadCheckpointRecord {
+            version: 1,
+            task_id: id.to_string().repeat(64),
+            approval_revision: 3,
+            target_hash: "c".repeat(64),
+            checkpoint_json: Some(json.into()),
+        }
+    }
+
+    #[test]
+    fn checkpoint_record_round_trips_replaces_and_removes_only_its_own_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = WorkbenchStore::open(temp.path()).unwrap();
+        let task = "a".repeat(64);
+        assert_eq!(store.read_download_checkpoint(&task).unwrap(), None);
+        store
+            .write_download_checkpoint(record('a', r#"{"n":1}"#))
+            .unwrap();
+        store
+            .write_download_checkpoint(record('a', r#"{"n":2}"#))
+            .unwrap();
+        store
+            .write_download_checkpoint(record('b', r#"{"n":9}"#))
+            .unwrap();
+        assert_eq!(
+            store.read_download_checkpoint(&task).unwrap(),
+            Some(record('a', r#"{"n":2}"#))
+        );
+        store.remove_download_checkpoint(&task).unwrap();
+        store.remove_download_checkpoint(&task).unwrap();
+        assert_eq!(store.read_download_checkpoint(&task).unwrap(), None);
+        assert_eq!(
+            store.read_download_checkpoint(&"b".repeat(64)).unwrap(),
+            Some(record('b', r#"{"n":9}"#))
+        );
+        // A later write after removal starts a fresh file.
+        store
+            .write_download_checkpoint(record('a', r#"{"n":3}"#))
+            .unwrap();
+        assert_eq!(
+            store.read_download_checkpoint(&task).unwrap(),
+            Some(record('a', r#"{"n":3}"#))
+        );
+    }
+
+    #[test]
+    fn checkpoint_record_rejects_unbound_or_malformed_values_and_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = WorkbenchStore::open(temp.path()).unwrap();
+        for bad in [
+            DownloadCheckpointRecord {
+                approval_revision: 0,
+                ..record('a', "{}")
+            },
+            DownloadCheckpointRecord {
+                target_hash: "x".into(),
+                ..record('a', "{}")
+            },
+            record('a', "{broken"),
+            DownloadCheckpointRecord {
+                checkpoint_json: None,
+                ..record('a', "{}")
+            },
+        ] {
+            assert!(store.write_download_checkpoint(bad).is_err());
+        }
+        assert!(store.read_download_checkpoint("../downloads").is_err());
+        assert!(store.remove_download_checkpoint("../downloads").is_err());
+        assert_eq!(
+            store.read_download_checkpoint(&"a".repeat(64)).unwrap(),
+            None
+        );
     }
 }

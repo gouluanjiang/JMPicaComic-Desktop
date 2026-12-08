@@ -154,3 +154,66 @@ media write is added, and upstream behavior is not involved. A different path is
 never adopted. Missing, changed or unverifiable outputs keep their records and are
 only counted; absence does not become a new download. Compact history evidence has
 no digest, so it cannot be proven and is left alone. Tests are synthetic.
+
+## 2026-12-08 checkpoint persistence review
+
+Scope: where a running download's staging checkpoint is persisted. The user asked for
+the per-page cost of download bookkeeping to be removed after a synthetic measurement
+showed it growing with completed history: each page wrote its write intent and its
+completed record by rewriting all of `downloads.json`, which also holds every
+completed task's checkpoint, report and file list. With 100 completed 300-page tasks
+(12.5 MB ledger) one 300-page work spent about 41 s in those 600 rewrites (about
+137 ms per page), independent of network speed.
+
+The same `StagingCheckpoint`, in the same order and with the same durability (atomic
+replace with sync before the call returns, so still before the page file is written),
+now goes to `download-checkpoint-<task id>.json` in the private store. The file is bound
+to the task id, approval revision and target hash; a file with any other binding is
+never evidence. The ledger copy and its progress fields are refreshed from it on the
+first checkpoint, at most about once a second afterwards (and never more than about a
+tenth of the worker's time), on the final page, on a checkpoint recorded after pause,
+and before any control, interruption or error write. Resume, the pause-time
+completion check and abandoned-task cleanup read the bound file when present, else the
+ledger copy; because the file is always written first, it is never older than the
+ledger copy it supersedes. It is removed once the staging report is recorded, after
+abandoned cleanup succeeds and when completed history is removed; a file left behind
+only repeats the ledger.
+
+Unchanged: authorization rechecks (each still rereads the ledger and library bytes),
+task revision/approval/target bindings, request accounting, source protocol pins,
+image concurrency, the staging layout and manifest/proof chain, completion,
+materialization, promotion, replacement and deletion of media. No upstream behavior
+is adopted, so no upstream re-review applies. Same measurement after the change:
+about 11.5 ms per page and 5 ledger writes for the work; the rest is the retained
+rereads. Tests are synthetic; no live source request or media download was run.
+
+## 2026-12-08 ledger proof storage review
+
+Scope: where each task's checkpoint, staging report and output file list are stored.
+The user asked for structural stability and performance work. A synthetic completed
+300-page task takes about 90 KB of `downloads.json`, almost all of it those three
+fields, so about 250 completed works reach the ledger's 32 MB limit well before the
+500-task limit; from then on every download write fails with `DOCUMENT_TOO_LARGE`.
+Below that point each ledger write and each fresh read already grows with history
+(200 completed works: about 150 ms per write, about 100 ms per fresh parse).
+
+The fields keep their meaning and in-memory form. On disk, a row whose fields are not
+empty now names `download-proof-<sha256>.json` in the private store, which holds those
+fields and the task id (`downloads.json` value version 3). The ledger remains the only
+commit point: the proof file is written with sync before the ledger that names it,
+files are never changed in place, a file is hash checked and its task id compared when
+loaded, and a missing or different file fails the whole read as `DOCUMENT_CORRUPT`
+with no bytes changed, as a damaged ledger did before. Files are removed only under
+the store lock and only when the committed ledger does not name them; a failed or
+uncertain commit removes nothing. Version 2 documents read unchanged; later writes
+move at most 32 inline proofs out per write. Older applications refuse version 3 with
+`UNSUPPORTED_SCHEMA` instead of misreading it. A process keeps checked proofs by hash,
+so an unchanged row neither rereads nor rewrites its file; ledger bytes are still
+compared in full on every read.
+
+Unchanged: every value the download service sees, all bindings, authorization
+rechecks, checkpoints, staging, completion, materialization, promotion, replacement
+and deletion of media. Same synthetic measurement after the change, 200 completed
+works: 0.2 MB ledger, about 20 ms per write, about 7 ms for a fresh parse that loads
+every proof file; 450 completed works fit (0.5 MB ledger). Tests are synthetic; no
+live source request or media download was run.

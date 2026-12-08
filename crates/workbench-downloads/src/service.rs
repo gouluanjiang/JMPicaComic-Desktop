@@ -13,10 +13,11 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     },
+    time::{Duration, Instant},
 };
 use workbench_storage::{
-    Document, DownloadHistoryEvidence, DownloadRecord, DownloadWorkspace, DownloadsDocument,
-    LibraryDocument, LibraryPhase, WorkbenchStore, MAX_DOWNLOAD_BATCH,
+    Document, DownloadCheckpointRecord, DownloadHistoryEvidence, DownloadRecord, DownloadWorkspace,
+    DownloadsDocument, LibraryDocument, LibraryPhase, WorkbenchStore, MAX_DOWNLOAD_BATCH,
     MAX_DOWNLOAD_HISTORY_EVIDENCE, MAX_DOWNLOAD_SELECTION, MAX_DOWNLOAD_TASKS, MAX_SAFE_INTEGER,
 };
 
@@ -127,6 +128,24 @@ struct Runtime {
     local_files: BTreeMap<String, (u64, LocalFiles)>,
     library_revision: Option<u64>,
     worker_interrupted: bool,
+    /// When the active task's ledger copy of its checkpoint was last refreshed.
+    ledger_sync: Option<LedgerSync>,
+}
+struct LedgerSync {
+    task_id: String,
+    at: Instant,
+    cost: Duration,
+}
+impl Runtime {
+    /// Checkpoints go to the task's own file every time; downloads.json, which also
+    /// carries every completed task's proof, is refreshed at most about once a second
+    /// and never takes more than about a tenth of the worker's time.
+    fn ledger_due(&self, task_id: &str) -> bool {
+        self.ledger_sync.as_ref().is_none_or(|sync| {
+            sync.task_id != task_id
+                || sync.at.elapsed() >= Duration::from_secs(1).max(sync.cost * 10)
+        })
+    }
 }
 #[derive(Default)]
 pub struct DownloadService {
@@ -168,6 +187,7 @@ impl DownloadService {
                     | DownloadPhase::Verifying
                     | DownloadPhase::Saving
             ) {
+                refresh_checkpoint(store, task);
                 task.phase = DownloadPhase::Error;
                 task.error_code = Some("DOWNLOAD_WORKER_INTERRUPTED".into());
                 task.revision = next(task.revision)?;
@@ -299,6 +319,7 @@ impl DownloadService {
             output_identity: None,
             output_files: Vec::new(),
             output_manifest_hash: None,
+            proof_file: None,
         };
         record.target_hash = binding(&record)?;
         check_new_download(&record, &document.value, &library.value)?;
@@ -593,9 +614,12 @@ impl DownloadService {
                     store.read_library_shared()?.as_ref(),
                 ));
             }
+            let mut selected = selected;
+            selected.checkpoint_json = effective_checkpoint(store, &selected)?;
             materialize::cleanup_abandoned(&selected, workspace.path())?;
             document.value.tasks.retain(|task| task.id != task_id);
             let saved = store.write_downloads(document.revision, document.value)?;
+            let _ = store.remove_download_checkpoint(task_id);
             return Ok(snapshot(
                 &saved,
                 &mut runtime,
@@ -646,6 +670,7 @@ impl DownloadService {
                 task.error_code = None;
             }
         }
+        refresh_checkpoint(store, task);
         task.revision = next(task.revision)?;
         task.updated_at = now()?;
         let revision = task.revision;
@@ -809,6 +834,9 @@ impl DownloadService {
                 .any(|selection| selection.task_id == task.id)
         });
         let saved = store.write_downloads(document.revision, document.value)?;
+        for selection in selections {
+            let _ = store.remove_download_checkpoint(&selection.task_id);
+        }
         Ok(snapshot(
             &saved,
             &mut runtime,
@@ -991,7 +1019,7 @@ impl DownloadService {
         {
             return Err(error("DOWNLOAD_LIMIT_REACHED"));
         }
-        let runtime = self.lock()?;
+        let mut runtime = self.lock()?;
         if !runtime
             .active
             .as_ref()
@@ -999,11 +1027,12 @@ impl DownloadService {
         {
             return Err(error("DOWNLOAD_PAUSED"));
         }
-        let mut document = self.load(store)?;
-        let task = document
+        // Checked against the freshly read ledger; copied only when it is written.
+        let shared = self.load_shared(store)?;
+        let task = shared
             .value
             .tasks
-            .iter_mut()
+            .iter()
             .find(|t| t.id == initial.id)
             .ok_or(error("DOWNLOAD_TASK_NOT_FOUND"))?;
         if task.approval_revision != initial.approval_revision
@@ -1015,9 +1044,10 @@ impl DownloadService {
         }
         // Completing a previously committed write intent may record its proof
         // after pause, while preserving the newer control revision and phase.
-        if task.revision != initial.revision {
+        let paused = task.revision != initial.revision;
+        if paused {
             let previous: StagingCheckpoint = serde_json::from_str(
-                task.checkpoint_json
+                effective_checkpoint(store, task)?
                     .as_deref()
                     .ok_or(error("DOWNLOAD_DOCUMENT_INVALID"))?,
             )
@@ -1032,18 +1062,36 @@ impl DownloadService {
                 return Err(error("DOWNLOAD_PAUSED"));
             }
         }
-        task.checkpoint_json = Some(
-            serde_json::to_string(checkpoint).map_err(|_| error("DOWNLOAD_DOCUMENT_INVALID"))?,
-        );
-        task.files_done = checkpoint.artifacts.len() as u64;
-        task.files_total = Some(checkpoint.expected_files);
-        task.bytes_done = checkpoint
-            .artifacts
-            .iter()
-            .try_fold(0_u64, |sum, f| sum.checked_add(f.size_bytes))
-            .ok_or(error("DOWNLOAD_LIMIT_REACHED"))?;
-        task.updated_at = now()?;
-        store.write_downloads(document.revision, document.value)?;
+        let mut updated = task.clone();
+        apply_checkpoint(&mut updated, checkpoint)?;
+        // Durable before the caller writes the page file, exactly as the ledger copy was.
+        store.write_download_checkpoint(DownloadCheckpointRecord {
+            version: 1,
+            task_id: updated.id.clone(),
+            approval_revision: updated.approval_revision,
+            target_hash: updated.target_hash.clone(),
+            checkpoint_json: updated.checkpoint_json.clone(),
+        })?;
+        let finished = checkpoint.pending.is_none()
+            && checkpoint.artifacts.len() as u64 == checkpoint.expected_files;
+        if finished || paused || runtime.ledger_due(&initial.id) {
+            updated.updated_at = now()?;
+            let mut document = Arc::unwrap_or_clone(shared);
+            let task = document
+                .value
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == initial.id)
+                .ok_or(error("DOWNLOAD_TASK_NOT_FOUND"))?;
+            *task = updated;
+            let started = Instant::now();
+            store.write_downloads(document.revision, document.value)?;
+            runtime.ledger_sync = Some(LedgerSync {
+                task_id: initial.id.clone(),
+                at: Instant::now(),
+                cost: started.elapsed(),
+            });
+        }
         Ok(())
     }
     /// Called only after an explicit confirm/resume/retry. The caller should run
@@ -1173,8 +1221,7 @@ impl DownloadService {
                 serde_json::from_str::<LocalExecutionReport>(value)
                     .map_err(|_| error("DOWNLOAD_DOCUMENT_INVALID"))?
             } else {
-                let resume = record
-                    .checkpoint_json
+                let resume = effective_checkpoint(store, &record)?
                     .as_deref()
                     .map(serde_json::from_str::<StagingCheckpoint>)
                     .transpose()
@@ -1213,6 +1260,9 @@ impl DownloadService {
                     t.phase = DownloadPhase::Verifying;
                     Ok(())
                 })?;
+                // The completed checkpoint was written to the ledger with the last page;
+                // the report now supersedes it. A file left behind only repeats it.
+                let _ = store.remove_download_checkpoint(task_id);
                 report
             };
             require()?;
@@ -1244,6 +1294,7 @@ impl DownloadService {
                 // A pause or replaced control epoch already owns the new state.
                 // An old worker must never overwrite it with its trailing error.
                 let _ = self.update_run(store, task_id, revision, |t| {
+                    refresh_checkpoint(store, t);
                     t.phase = DownloadPhase::Error;
                     t.error_code = Some(failure.code.into());
                     Ok(())
@@ -1441,6 +1492,54 @@ fn binding(record: &DownloadRecord) -> Result<String> {
     ))
     .map(|bytes| hash(&bytes))
     .map_err(|_| error("DOWNLOAD_DOCUMENT_INVALID"))
+}
+/// The task's most recent durable checkpoint. Its own checkpoint file is written before
+/// the ledger copy is refreshed from it, so when that file belongs to this task's current
+/// approval it is the newer of the two; otherwise the ledger copy is used.
+fn effective_checkpoint(store: &WorkbenchStore, record: &DownloadRecord) -> Result<Option<String>> {
+    match store.read_download_checkpoint(&record.id)? {
+        Some(saved)
+            if saved.task_id == record.id
+                && saved.approval_revision == record.approval_revision
+                && saved.target_hash == record.target_hash =>
+        {
+            if let Some(v) = &saved.checkpoint_json {
+                serde_json::from_str::<StagingCheckpoint>(v)
+                    .map_err(|_| error("DOWNLOAD_DOCUMENT_INVALID"))?;
+            }
+            Ok(saved.checkpoint_json)
+        }
+        _ => Ok(record.checkpoint_json.clone()),
+    }
+}
+fn apply_checkpoint(task: &mut DownloadRecord, checkpoint: &StagingCheckpoint) -> Result<()> {
+    task.checkpoint_json =
+        Some(serde_json::to_string(checkpoint).map_err(|_| error("DOWNLOAD_DOCUMENT_INVALID"))?);
+    task.files_done = checkpoint.artifacts.len() as u64;
+    task.files_total = Some(checkpoint.expected_files);
+    task.bytes_done = checkpoint
+        .artifacts
+        .iter()
+        .try_fold(0_u64, |sum, f| sum.checked_add(f.size_bytes))
+        .ok_or(error("DOWNLOAD_LIMIT_REACHED"))?;
+    Ok(())
+}
+/// Brings the ledger copy (and the progress shown from it) up to the task's own
+/// checkpoint file before a ledger write that happens anyway. Progress only: every
+/// decision reads `effective_checkpoint` itself, so a failure here changes nothing.
+fn refresh_checkpoint(store: &WorkbenchStore, task: &mut DownloadRecord) {
+    let latest = effective_checkpoint(store, task).ok().flatten();
+    if latest.is_some() && latest != task.checkpoint_json {
+        if let Some(checkpoint) = latest
+            .as_deref()
+            .and_then(|v| serde_json::from_str::<StagingCheckpoint>(v).ok())
+        {
+            let mut updated = task.clone();
+            if apply_checkpoint(&mut updated, &checkpoint).is_ok() {
+                *task = updated;
+            }
+        }
+    }
 }
 fn validate_downloads(document: &Document<DownloadsDocument>) -> Result<()> {
     for record in &document.value.tasks {
