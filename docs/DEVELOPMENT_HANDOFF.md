@@ -1,5 +1,33 @@
 # Current development handoff
 
+## 1.4.2 release preparation (2026-12-08)
+
+Not yet published. 1.4.2 ships performance and stability work on download
+bookkeeping; UI and functions are unchanged. Gate reviews are the two
+2026-12-08 sections of `DOWNLOAD_EXECUTOR_THAW_GATE.md`.
+
+- Per-page checkpoints go to `download-checkpoint-<task id>.json`; the ledger
+  copy is refreshed about once a second and on pause/finish/error/control
+  (`7bbb3f1`). Synthetic, 100 completed 300-page tasks: 137 ms → 11.5 ms per
+  page, 600 → 5 ledger writes per work.
+- Each task's checkpoint, staging report and output file list live in
+  content-addressed `download-proof-<sha256>.json`; `downloads.json` is value
+  version 3 and keeps the hash (`b03b86f`, `daa35be`). Removes the ~250
+  completed-work cliff at the 32 MB ledger limit. Synthetic, 200 completed
+  works: 25 MB → 0.2 MB, write ~150 → ~20 ms, fresh parse ~100 → ~7 ms.
+  Version 2 ledgers read unchanged and convert over the next writes (at most
+  32 proofs per write); 1.4.1 and older refuse version 3 with
+  `UNSUPPORTED_SCHEMA` and leave the bytes alone.
+- Release builds use thin LTO (`03e7f88`); the CI release build step takes
+  about 9–10 minutes instead of about 6.
+- Measured but left alone at the user's choice: `library.json` (about 1 KB per
+  work; 20,000 plain works ≈ 20 MB, rich metadata reaches 32 MB near 15,000)
+  and the scan's per-batch full write plus full snapshot over IPC, which only
+  matters for libraries of many thousands of works.
+- Version 1.4.2 in `package.json`, `src-tauri/Cargo.toml`/`Cargo.lock`,
+  `tauri.conf.json` (bundling `RELEASE_NOTES_1.4.2.md`) and the bug report
+  template; docs index, project status and user guide name 1.4.2.
+
 ## 1.4.1 release preparation (2026-11-18)
 
 Published 2026-11-19 (UTC 05:13), tag `v1.4.1` on `ffd7872`; the user's

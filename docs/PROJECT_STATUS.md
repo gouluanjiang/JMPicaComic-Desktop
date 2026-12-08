@@ -1,6 +1,10 @@
 # JMPicaComic-Desktop 项目状态
 
-更新日期：2026-11-18。**当前正式版为 [1.4.1](https://github.com/gouluanjiang/JMPicaComic-Desktop/releases/tag/v1.4.1)**。变化见[版本说明](RELEASE_NOTES_1.4.1.md)。
+更新日期：2026-12-08。**当前正式版为 [1.4.2](https://github.com/gouluanjiang/JMPicaComic-Desktop/releases/tag/v1.4.2)**。变化见[版本说明](RELEASE_NOTES_1.4.2.md)。
+
+## 1.4.2 新增
+
+稳定性和下载性能：每下载一页不再把整个下载记录重写两遍；已完成任务的校验数据移到下载记录旁的独立文件，消除了约 250 部已完成作品后下载全部失败的上限；正式版用 thin LTO 编译。功能不变；下载记录格式升级为第 3 版，旧版程序不能再读取升级后的下载记录。
 
 ## 1.4.1 新增
 
