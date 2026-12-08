@@ -44,7 +44,8 @@ fn v1_documents_upgrade_in_memory_without_mutating_bytes_or_revisions() {
                 (d.revision, d.value.version)
             }
         };
-        assert_eq!((revision, version), (7, 2));
+        let current = if file == "downloads.json" { 3 } else { 2 };
+        assert_eq!((revision, version), (7, current));
         assert_eq!(
             fs::read(&path).unwrap(),
             bytes,
@@ -69,7 +70,8 @@ fn v1_documents_upgrade_in_memory_without_mutating_bytes_or_revisions() {
         )
         .unwrap();
         assert_eq!(value["revision"], 8);
-        assert_eq!(value["value"]["version"], 2);
+        let current = if file == "downloads.json" { 3 } else { 2 };
+        assert_eq!(value["value"]["version"], current);
         // v1.0.1's pre-deserialization guard (store.rs) must reject before
         // its deny_unknown_fields/old enum decoder ever sees new fields.
         assert!(

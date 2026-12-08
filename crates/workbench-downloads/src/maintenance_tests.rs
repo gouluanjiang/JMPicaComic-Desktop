@@ -593,14 +593,14 @@ fn v1_download_migration_preserves_revision_and_bytes_until_a_write() {
     let bytes = serde_json::to_vec(&envelope).unwrap();
     fs::write(&path, &bytes).unwrap();
     let migrated = f.store.read_downloads().unwrap();
-    assert_eq!(migrated.value.version, 2);
+    assert_eq!(migrated.value.version, 3);
     assert_eq!(migrated.revision, envelope["revision"].as_u64().unwrap());
     assert_eq!(fs::read(&path).unwrap(), bytes);
     let saved = f
         .store
         .write_downloads(migrated.revision, migrated.value)
         .unwrap();
-    assert_eq!(saved.value.version, 2);
+    assert_eq!(saved.value.version, 3);
     assert_eq!(saved.revision, migrated.revision + 1);
     let mut invalid = serde_json::to_value(&saved).unwrap();
     invalid["value"]["version"] = 1.into();

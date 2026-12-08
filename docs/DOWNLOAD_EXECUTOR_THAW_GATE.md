@@ -186,3 +186,34 @@ materialization, promotion, replacement and deletion of media. No upstream behav
 is adopted, so no upstream re-review applies. Same measurement after the change:
 about 11.5 ms per page and 5 ledger writes for the work; the rest is the retained
 rereads. Tests are synthetic; no live source request or media download was run.
+
+## 2026-12-08 ledger proof storage review
+
+Scope: where each task's checkpoint, staging report and output file list are stored.
+The user asked for structural stability and performance work. A synthetic completed
+300-page task takes about 90 KB of `downloads.json`, almost all of it those three
+fields, so about 250 completed works reach the ledger's 32 MB limit well before the
+500-task limit; from then on every download write fails with `DOCUMENT_TOO_LARGE`.
+Below that point each ledger write and each fresh read already grows with history
+(200 completed works: about 150 ms per write, about 100 ms per fresh parse).
+
+The fields keep their meaning and in-memory form. On disk, a row whose fields are not
+empty now names `download-proof-<sha256>.json` in the private store, which holds those
+fields and the task id (`downloads.json` value version 3). The ledger remains the only
+commit point: the proof file is written with sync before the ledger that names it,
+files are never changed in place, a file is hash checked and its task id compared when
+loaded, and a missing or different file fails the whole read as `DOCUMENT_CORRUPT`
+with no bytes changed, as a damaged ledger did before. Files are removed only under
+the store lock and only when the committed ledger does not name them; a failed or
+uncertain commit removes nothing. Version 2 documents read unchanged; later writes
+move at most 32 inline proofs out per write. Older applications refuse version 3 with
+`UNSUPPORTED_SCHEMA` instead of misreading it. A process keeps checked proofs by hash,
+so an unchanged row neither rereads nor rewrites its file; ledger bytes are still
+compared in full on every read.
+
+Unchanged: every value the download service sees, all bindings, authorization
+rechecks, checkpoints, staging, completion, materialization, promotion, replacement
+and deletion of media. Same synthetic measurement after the change, 200 completed
+works: 0.2 MB ledger, about 20 ms per write, about 7 ms for a fresh parse that loads
+every proof file; 450 completed works fit (0.5 MB ledger). Tests are synthetic; no
+live source request or media download was run.

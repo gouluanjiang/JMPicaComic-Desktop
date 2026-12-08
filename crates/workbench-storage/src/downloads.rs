@@ -1,18 +1,24 @@
 //! Fixed private desktop download ledger. Never stores credentials or source URLs.
 use crate::{
-    model::ValidatedDocument,
+    model::{DetachedParts, ValidatedDocument},
     store::{
         check_directory_tree, check_open_regular, check_optional_regular, ensure_directory_tree,
-        safe_options,
+        read_regular_bounded, safe_options,
     },
     Document, LibraryRoot, Result, Source, StoreError, WorkbenchStore, MAX_SAFE_INTEGER,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::File,
     path::{Path, PathBuf},
+    sync::Arc,
 };
+
+mod proofs;
+pub(crate) use proofs::ProofMemo;
+use proofs::{attach_proofs, detach_proofs, reattach_proofs};
 
 pub const MAX_DOWNLOAD_TASKS: usize = 500;
 /// Abandoned tasks retain their staging proofs until explicit cleanup succeeds.
@@ -219,6 +225,10 @@ pub struct DownloadRecord {
     pub output_identity: Option<String>,
     pub output_files: Vec<DownloadFile>,
     pub output_manifest_hash: Option<String>,
+    /// Stored form only: the SHA-256 of this task's proof file, which then holds
+    /// its checkpointJson, stagingReportJson and outputFiles. Always None in memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof_file: Option<String>,
 }
 fn is_false(value: &bool) -> bool {
     !*value
@@ -256,7 +266,7 @@ pub struct DownloadsDocument {
 impl Default for DownloadsDocument {
     fn default() -> Self {
         Self {
-            version: 2,
+            version: 3,
             tasks: Vec::new(),
             history_evidence: Vec::new(),
         }
@@ -266,12 +276,18 @@ fn hash(v: &str) -> bool {
     crate::library_hash_is_valid(v)
 }
 fn json(v: &Option<String>, limit: usize) -> bool {
-    v.as_ref()
-        .is_none_or(|v| v.len() <= limit && serde_json::from_str::<serde_json::Value>(v).is_ok())
+    // Checks syntax only; nothing is built from the text here.
+    v.as_ref().is_none_or(|v| {
+        v.len() <= limit && serde_json::from_str::<serde::de::IgnoredAny>(v).is_ok()
+    })
 }
 impl ValidatedDocument for DownloadsDocument {
-    const VERSION: u32 = 2;
+    const VERSION: u32 = 3;
     fn migrate(&mut self) -> Result<()> {
+        // Proof files exist only from version three on.
+        if self.version < 3 && self.tasks.iter().any(|task| task.proof_file.is_some()) {
+            return Err(StoreError::new("DOWNLOAD_DOCUMENT_INVALID"));
+        }
         if self.version == 1 {
             // Version one never admitted this new state or more than 500 rows.
             if self.tasks.len() > MAX_DOWNLOAD_TASKS
@@ -284,11 +300,24 @@ impl ValidatedDocument for DownloadsDocument {
             }
             self.version = 2;
         }
+        if self.version == 2 {
+            // Same rows; the next write moves their proofs into proof files.
+            self.version = 3;
+        }
         Ok(())
+    }
+    fn attach_parts(&mut self, store: &WorkbenchStore) -> Result<()> {
+        attach_proofs(self, store)
+    }
+    fn detach_parts(&mut self, store: &WorkbenchStore) -> Result<DetachedParts> {
+        detach_proofs(self, store)
+    }
+    fn reattach_parts(&mut self, store: &WorkbenchStore, parts: DetachedParts, committed: bool) {
+        reattach_proofs(self, store, parts, committed);
     }
     fn validate(&self) -> Result<()> {
         let invalid = || StoreError::new("DOWNLOAD_DOCUMENT_INVALID");
-        if self.version != 2
+        if self.version != 3
             || self
                 .tasks
                 .iter()
@@ -372,8 +401,7 @@ impl ValidatedDocument for DownloadsDocument {
                             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
                 })
                 || t.library_entry_id.as_ref().is_some_and(|v| !hash(v))
-                || !json(&t.checkpoint_json, 8 * 1024 * 1024)
-                || !json(&t.staging_report_json, 12 * 1024 * 1024)
+                || t.proof_file.is_some()
                 || t.output_identity.as_ref().is_some_and(|v| !hash(v))
                 || t.output_manifest_hash.as_ref().is_some_and(|v| !hash(v))
                 || (t.zip_output && !t.destination.ends_with(".zip"))
@@ -384,20 +412,8 @@ impl ValidatedDocument for DownloadsDocument {
                         || file.size_bytes > MAX_SAFE_INTEGER
                         || !hash(&file.sha256)
                 })
-                || t.output_files.len() > MAX_DOWNLOAD_FILES + 202
             {
                 return Err(invalid());
-            }
-            let mut paths = HashSet::new();
-            for file in &t.output_files {
-                if !crate::library_relative_path_is_valid(&file.relative_path)
-                    || !paths.insert(file.relative_path.to_lowercase())
-                    || file.size_bytes == 0
-                    || file.size_bytes > MAX_SAFE_INTEGER
-                    || !hash(&file.sha256)
-                {
-                    return Err(invalid());
-                }
             }
             if t.phase == DownloadPhase::Abandoned && t.library_entry_id.is_some() {
                 return Err(invalid());

@@ -16,7 +16,28 @@ pub(crate) trait ValidatedDocument:
         Ok(())
     }
     fn validate(&self) -> Result<()>;
+    /// Loads parts a stored document keeps in content-addressed files beside it.
+    /// Runs after `migrate` and before `validate`, only on a document read from disk.
+    fn attach_parts(&mut self, _store: &crate::WorkbenchStore) -> Result<()> {
+        Ok(())
+    }
+    /// Moves large parts into content-addressed files before serialization,
+    /// leaving references. Those files are durable before this returns.
+    fn detach_parts(&mut self, _store: &crate::WorkbenchStore) -> Result<DetachedParts> {
+        Ok(None)
+    }
+    /// Puts detached parts back. `committed` says whether the document that refers
+    /// to them is now the current one; only then may unreferenced files be removed.
+    fn reattach_parts(
+        &mut self,
+        _store: &crate::WorkbenchStore,
+        _parts: DetachedParts,
+        _committed: bool,
+    ) {
+    }
 }
+
+pub(crate) type DetachedParts = Option<Box<dyn std::any::Any + Send>>;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum BackgroundMode {

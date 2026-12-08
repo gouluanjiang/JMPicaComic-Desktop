@@ -319,6 +319,7 @@ impl DownloadService {
             output_identity: None,
             output_files: Vec::new(),
             output_manifest_hash: None,
+            proof_file: None,
         };
         record.target_hash = binding(&record)?;
         check_new_download(&record, &document.value, &library.value)?;

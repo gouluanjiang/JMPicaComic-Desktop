@@ -582,6 +582,7 @@ fn queue(f: &Fixture, phase: DownloadPhase) {
                     output_identity: None,
                     output_files: Vec::new(),
                     output_manifest_hash: None,
+                    proof_file: None,
                 }],
                 ..DownloadsDocument::default()
             },
