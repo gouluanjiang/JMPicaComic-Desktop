@@ -154,3 +154,35 @@ media write is added, and upstream behavior is not involved. A different path is
 never adopted. Missing, changed or unverifiable outputs keep their records and are
 only counted; absence does not become a new download. Compact history evidence has
 no digest, so it cannot be proven and is left alone. Tests are synthetic.
+
+## 2026-12-08 checkpoint persistence review
+
+Scope: where a running download's staging checkpoint is persisted. The user asked for
+the per-page cost of download bookkeeping to be removed after a synthetic measurement
+showed it growing with completed history: each page wrote its write intent and its
+completed record by rewriting all of `downloads.json`, which also holds every
+completed task's checkpoint, report and file list. With 100 completed 300-page tasks
+(12.5 MB ledger) one 300-page work spent about 41 s in those 600 rewrites (about
+137 ms per page), independent of network speed.
+
+The same `StagingCheckpoint`, in the same order and with the same durability (atomic
+replace with sync before the call returns, so still before the page file is written),
+now goes to `download-checkpoint-<task id>.json` in the private store. The file is bound
+to the task id, approval revision and target hash; a file with any other binding is
+never evidence. The ledger copy and its progress fields are refreshed from it on the
+first checkpoint, at most about once a second afterwards (and never more than about a
+tenth of the worker's time), on the final page, on a checkpoint recorded after pause,
+and before any control, interruption or error write. Resume, the pause-time
+completion check and abandoned-task cleanup read the bound file when present, else the
+ledger copy; because the file is always written first, it is never older than the
+ledger copy it supersedes. It is removed once the staging report is recorded, after
+abandoned cleanup succeeds and when completed history is removed; a file left behind
+only repeats the ledger.
+
+Unchanged: authorization rechecks (each still rereads the ledger and library bytes),
+task revision/approval/target bindings, request accounting, source protocol pins,
+image concurrency, the staging layout and manifest/proof chain, completion,
+materialization, promotion, replacement and deletion of media. No upstream behavior
+is adopted, so no upstream re-review applies. Same measurement after the change:
+about 11.5 ms per page and 5 ledger writes for the work; the rest is the retained
+rereads. Tests are synthetic; no live source request or media download was run.

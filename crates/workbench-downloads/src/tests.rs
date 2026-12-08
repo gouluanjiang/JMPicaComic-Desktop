@@ -1561,3 +1561,161 @@ fn approval_for_another_output_profile_cannot_reuse_an_old_staging_receipt() {
 #[cfg(target_os = "linux")]
 #[path = "fault_regression_tests.rs"]
 mod fault_regression_tests;
+
+fn page(n: usize) -> StagedArtifact {
+    StagedArtifact {
+        relative_path: format!("chapters/000001-123456/{n:06}.gif"),
+        size_bytes: gif().len() as u64,
+        sha256: hash(&gif()),
+    }
+}
+// Write intent then completed record for each page, as the staging executor reports them.
+fn record_pages(f: &Fixture, initial: &DownloadRecord, pages: usize, expected: u64) {
+    let mut checkpoint = StagingCheckpoint {
+        descriptor_hash: "a".repeat(64),
+        expected_files: expected,
+        artifacts: vec![],
+        pending: None,
+    };
+    for n in 1..=pages {
+        checkpoint.pending = Some(page(n));
+        f.service
+            .checkpoint(&f.store, initial, &checkpoint)
+            .unwrap();
+        checkpoint.pending = None;
+        checkpoint.artifacts.push(page(n));
+        f.service
+            .checkpoint(&f.store, initial, &checkpoint)
+            .unwrap();
+    }
+}
+
+#[test]
+fn page_checkpoints_use_the_task_file_and_refresh_the_ledger_only_occasionally() {
+    let f = fixture();
+    set_active(&f);
+    let initial = record(&f);
+    let before = f.store.read_downloads().unwrap().revision;
+    let started = std::time::Instant::now();
+    record_pages(&f, &initial, 30, 40);
+    // 60 durable checkpoints; the ledger is written for the first one and then at most
+    // about once a second, not twice per page.
+    let writes = f.store.read_downloads().unwrap().revision - before;
+    assert!(
+        writes <= 2 + started.elapsed().as_secs() && writes < 60,
+        "{writes} ledger writes"
+    );
+    let saved = f.store.read_download_checkpoint(&f.id).unwrap().unwrap();
+    let latest: StagingCheckpoint =
+        serde_json::from_str(saved.checkpoint_json.as_deref().unwrap()).unwrap();
+    assert_eq!(latest.artifacts.len(), 30);
+    assert_eq!(latest.pending, None);
+    // Every reader that decides anything sees the newest checkpoint.
+    let task = record(&f);
+    assert_eq!(
+        effective_checkpoint(&f.store, &task).unwrap(),
+        saved.checkpoint_json
+    );
+    // The last page always reaches the ledger as well.
+    record_pages(&f, &initial, 40, 40);
+    let task = record(&f);
+    assert_eq!(task.files_done, 40);
+    assert_eq!(
+        task.checkpoint_json,
+        f.store
+            .read_download_checkpoint(&f.id)
+            .unwrap()
+            .unwrap()
+            .checkpoint_json
+    );
+}
+
+#[test]
+fn pause_refreshes_shown_progress_from_the_task_file() {
+    let f = fixture();
+    set_active(&f);
+    let initial = record(&f);
+    record_pages(&f, &initial, 12, 40);
+    let paused = f
+        .service
+        .control(&f.store, &f.id, initial.revision, Control::Pause)
+        .unwrap();
+    assert_eq!(paused.tasks[0].files_done, 12);
+    assert_eq!(
+        record(&f).checkpoint_json,
+        f.store
+            .read_download_checkpoint(&f.id)
+            .unwrap()
+            .unwrap()
+            .checkpoint_json
+    );
+}
+
+#[test]
+fn a_task_file_from_another_approval_is_never_used_as_evidence() {
+    let f = fixture();
+    let task = record(&f);
+    let other = StagingCheckpoint {
+        descriptor_hash: "a".repeat(64),
+        expected_files: 2,
+        artifacts: vec![page(1)],
+        pending: None,
+    };
+    let json = serde_json::to_string(&other).unwrap();
+    for (approval_revision, target_hash) in [
+        (task.approval_revision + 1, task.target_hash.clone()),
+        (task.approval_revision, "e".repeat(64)),
+    ] {
+        f.store
+            .write_download_checkpoint(DownloadCheckpointRecord {
+                version: 1,
+                task_id: task.id.clone(),
+                approval_revision,
+                target_hash,
+                checkpoint_json: Some(json.clone()),
+            })
+            .unwrap();
+        assert_eq!(
+            effective_checkpoint(&f.store, &task).unwrap(),
+            task.checkpoint_json
+        );
+    }
+}
+
+#[test]
+fn abandoned_cleanup_allows_files_recorded_only_in_the_task_file() {
+    let f = zip_fixture();
+    let mut value = record(&f);
+    let (stage, report) = report(&f, &value);
+    let command = stage.join(&report.staging_subdir);
+    let artifacts = report.source_completion.manifest.artifacts.clone();
+    // The ledger copy is older than the files on disk; the task file is current.
+    value.phase = DownloadPhase::Abandoned;
+    value.checkpoint_json = None;
+    put(&f, value.clone());
+    f.store
+        .write_download_checkpoint(DownloadCheckpointRecord {
+            version: 1,
+            task_id: value.id.clone(),
+            approval_revision: value.approval_revision,
+            target_hash: value.target_hash.clone(),
+            checkpoint_json: Some(
+                serde_json::to_string(&StagingCheckpoint {
+                    descriptor_hash: "a".repeat(64),
+                    expected_files: 2,
+                    artifacts: artifacts.clone(),
+                    pending: None,
+                })
+                .unwrap(),
+            ),
+        })
+        .unwrap();
+    assert!(command.exists());
+    f.service
+        .control(&f.store, &f.id, value.revision, Control::Cleanup)
+        .unwrap();
+    assert!(!command.exists());
+    assert!(f.store.read_downloads().unwrap().value.tasks.is_empty());
+    assert_eq!(f.store.read_download_checkpoint(&f.id).unwrap(), None);
+    assert!(fs::read_dir(&f.library).unwrap().next().is_none());
+}

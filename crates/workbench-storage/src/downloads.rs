@@ -471,3 +471,194 @@ impl WorkbenchStore {
         })
     }
 }
+
+/// Most recent staging checkpoint of one task, kept in its own small file.
+///
+/// A running download records two checkpoints per page (the write intent, then the
+/// completed file). Writing them into downloads.json rewrote the whole ledger,
+/// including every completed task's proof, twice per page. This file carries the same
+/// checkpoint with the same durability (atomic replace with sync) at a size that does
+/// not depend on history; the ledger copy is refreshed less often by the caller.
+/// It is evidence for one task only: the task id, approval revision and target hash
+/// it was written for must all match the ledger record before it is used.
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DownloadCheckpointRecord {
+    pub version: u32,
+    pub task_id: String,
+    pub approval_revision: u64,
+    pub target_hash: String,
+    pub checkpoint_json: Option<String>,
+}
+impl Default for DownloadCheckpointRecord {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            task_id: String::new(),
+            approval_revision: 0,
+            target_hash: String::new(),
+            checkpoint_json: None,
+        }
+    }
+}
+const MAX_CHECKPOINT_RECORD_BYTES: usize = 9 * 1024 * 1024;
+impl ValidatedDocument for DownloadCheckpointRecord {
+    fn validate(&self) -> Result<()> {
+        let invalid = || StoreError::new("DOWNLOAD_DOCUMENT_INVALID");
+        if self.version != 1 {
+            return Err(StoreError::new("UNSUPPORTED_SCHEMA"));
+        }
+        if self.checkpoint_json.is_none() {
+            return if *self == Self::default() {
+                Ok(())
+            } else {
+                Err(invalid())
+            };
+        }
+        if !hash(&self.task_id)
+            || !hash(&self.target_hash)
+            || self.approval_revision == 0
+            || self.approval_revision > MAX_SAFE_INTEGER
+            || !json(&self.checkpoint_json, 8 * 1024 * 1024)
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+fn checkpoint_file(task_id: &str) -> Result<String> {
+    if !hash(task_id) {
+        return Err(StoreError::new("DOWNLOAD_TASK_NOT_FOUND"));
+    }
+    Ok(format!("download-checkpoint-{task_id}.json"))
+}
+impl WorkbenchStore {
+    /// The saved checkpoint for `task_id`, if any. Binding checks are the caller's.
+    pub fn read_download_checkpoint(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<DownloadCheckpointRecord>> {
+        let document = self.read::<DownloadCheckpointRecord>(
+            &checkpoint_file(task_id)?,
+            MAX_CHECKPOINT_RECORD_BYTES,
+        )?;
+        Ok(document
+            .value
+            .checkpoint_json
+            .is_some()
+            .then_some(document.value))
+    }
+    /// Durably replaces the task's checkpoint before returning.
+    pub fn write_download_checkpoint(&self, value: DownloadCheckpointRecord) -> Result<()> {
+        if value.checkpoint_json.is_none() {
+            return Err(StoreError::new("DOWNLOAD_DOCUMENT_INVALID"));
+        }
+        value.validate()?;
+        let name = checkpoint_file(&value.task_id)?;
+        let _local = self
+            .local_lock
+            .lock()
+            .map_err(|_| StoreError::new("STORE_UNAVAILABLE"))?;
+        let _file = self.acquire_lock()?;
+        let current: Document<DownloadCheckpointRecord> =
+            self.read_unlocked(&name, MAX_CHECKPOINT_RECORD_BYTES)?;
+        self.write_unlocked(&name, MAX_CHECKPOINT_RECORD_BYTES, current.revision, value)
+            .map(|_| ())
+    }
+    /// Removes the task's checkpoint file once the ledger holds everything it said.
+    /// Only this fixed private file name is ever removed; a missing file is success.
+    pub fn remove_download_checkpoint(&self, task_id: &str) -> Result<()> {
+        let name = checkpoint_file(task_id)?;
+        let _local = self
+            .local_lock
+            .lock()
+            .map_err(|_| StoreError::new("STORE_UNAVAILABLE"))?;
+        let _file = self.acquire_lock()?;
+        check_directory_tree(&self.root)?;
+        let path = self.root.join(&name);
+        if check_optional_regular(&path)?.is_none() {
+            return Ok(());
+        }
+        std::fs::remove_file(&path).map_err(|_| StoreError::new("STORE_WRITE_FAILED"))
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_record_tests {
+    use super::*;
+
+    fn record(id: char, json: &str) -> DownloadCheckpointRecord {
+        DownloadCheckpointRecord {
+            version: 1,
+            task_id: id.to_string().repeat(64),
+            approval_revision: 3,
+            target_hash: "c".repeat(64),
+            checkpoint_json: Some(json.into()),
+        }
+    }
+
+    #[test]
+    fn checkpoint_record_round_trips_replaces_and_removes_only_its_own_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = WorkbenchStore::open(temp.path()).unwrap();
+        let task = "a".repeat(64);
+        assert_eq!(store.read_download_checkpoint(&task).unwrap(), None);
+        store
+            .write_download_checkpoint(record('a', r#"{"n":1}"#))
+            .unwrap();
+        store
+            .write_download_checkpoint(record('a', r#"{"n":2}"#))
+            .unwrap();
+        store
+            .write_download_checkpoint(record('b', r#"{"n":9}"#))
+            .unwrap();
+        assert_eq!(
+            store.read_download_checkpoint(&task).unwrap(),
+            Some(record('a', r#"{"n":2}"#))
+        );
+        store.remove_download_checkpoint(&task).unwrap();
+        store.remove_download_checkpoint(&task).unwrap();
+        assert_eq!(store.read_download_checkpoint(&task).unwrap(), None);
+        assert_eq!(
+            store.read_download_checkpoint(&"b".repeat(64)).unwrap(),
+            Some(record('b', r#"{"n":9}"#))
+        );
+        // A later write after removal starts a fresh file.
+        store
+            .write_download_checkpoint(record('a', r#"{"n":3}"#))
+            .unwrap();
+        assert_eq!(
+            store.read_download_checkpoint(&task).unwrap(),
+            Some(record('a', r#"{"n":3}"#))
+        );
+    }
+
+    #[test]
+    fn checkpoint_record_rejects_unbound_or_malformed_values_and_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = WorkbenchStore::open(temp.path()).unwrap();
+        for bad in [
+            DownloadCheckpointRecord {
+                approval_revision: 0,
+                ..record('a', "{}")
+            },
+            DownloadCheckpointRecord {
+                target_hash: "x".into(),
+                ..record('a', "{}")
+            },
+            record('a', "{broken"),
+            DownloadCheckpointRecord {
+                checkpoint_json: None,
+                ..record('a', "{}")
+            },
+        ] {
+            assert!(store.write_download_checkpoint(bad).is_err());
+        }
+        assert!(store.read_download_checkpoint("../downloads").is_err());
+        assert!(store.remove_download_checkpoint("../downloads").is_err());
+        assert_eq!(
+            store.read_download_checkpoint(&"a".repeat(64)).unwrap(),
+            None
+        );
+    }
+}
