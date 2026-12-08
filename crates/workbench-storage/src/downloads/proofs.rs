@@ -58,8 +58,15 @@ pub(crate) struct ProofMemo {
     swept: bool,
 }
 
+/// The proof fields of one row, held aside while the stored form is serialized.
+struct Taken {
+    checkpoint_json: Option<String>,
+    staging_report_json: Option<String>,
+    output_files: Vec<DownloadFile>,
+}
+
 struct Detached {
-    taken: Vec<Option<(Option<String>, Option<String>, Vec<DownloadFile>)>>,
+    taken: Vec<Option<Taken>>,
     named: Vec<(String, String)>,
 }
 
@@ -254,11 +261,11 @@ pub(super) fn detach_proofs(
                 file
             }
         };
-        taken.push(Some((
-            task.checkpoint_json.take(),
-            task.staging_report_json.take(),
-            std::mem::take(&mut task.output_files),
-        )));
+        taken.push(Some(Taken {
+            checkpoint_json: task.checkpoint_json.take(),
+            staging_report_json: task.staging_report_json.take(),
+            output_files: std::mem::take(&mut task.output_files),
+        }));
         task.proof_file = Some(file.clone());
         named.push((task.id.clone(), file));
     }
@@ -277,10 +284,10 @@ pub(super) fn reattach_proofs(
     let Detached { taken, named } = *parts;
     for (task, taken) in document.tasks.iter_mut().zip(taken) {
         task.proof_file = None;
-        if let Some((checkpoint, report, files)) = taken {
-            task.checkpoint_json = checkpoint;
-            task.staging_report_json = report;
-            task.output_files = files;
+        if let Some(taken) = taken {
+            task.checkpoint_json = taken.checkpoint_json;
+            task.staging_report_json = taken.staging_report_json;
+            task.output_files = taken.output_files;
         }
     }
     let mut memo = memo(store);
