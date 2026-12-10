@@ -122,7 +122,7 @@ pub(crate) struct DesktopAsmr {
 }
 
 impl DesktopAsmr {
-    fn source(&self) -> Result<Arc<AsmrSource>, AsmrError> {
+    pub(crate) fn source(&self) -> Result<Arc<AsmrSource>, AsmrError> {
         let mut source = self.source.lock().map_err(|_| unavailable())?;
         if let Some(source) = source.as_ref() {
             return Ok(Arc::clone(source));
@@ -161,7 +161,7 @@ impl DesktopAsmr {
 
     /// A token the site no longer accepts is forgotten, so the next request
     /// goes out signed out and the listener is asked to sign in again.
-    fn settle<T>(&self, result: Result<T, AsmrError>) -> Result<T, AsmrError> {
+    pub(crate) fn settle<T>(&self, result: Result<T, AsmrError>) -> Result<T, AsmrError> {
         if matches!(&result, Err(error) if error.code == "ASMR_LOGIN_EXPIRED") {
             let _ = self.sign_out();
         }

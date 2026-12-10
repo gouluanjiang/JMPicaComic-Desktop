@@ -1,7 +1,9 @@
 //! Read-only asmr.one catalog client: listings, search, circles, voice actors,
 //! tags, work details, file trees, covers, and bounded pieces of media files
 //! for online playback. With a session token it also reads and changes the
-//! listener's marks, ratings and playlists. No downloads or filesystem access.
+//! listener's marks, ratings and playlists. `download` reads a file in ranged
+//! pieces for the desktop's ASMR downloads; this crate never touches the
+//! filesystem.
 
 mod account;
 mod types;
@@ -28,7 +30,8 @@ pub const ASMR_API_HOSTS: &[&str] = &["api.asmr-200.com", "api.asmr-300.com", "a
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_RESPONSE: usize = 8 * 1024 * 1024;
+/// A work with five thousand files lists about 6 MB of tracks.
+const MAX_RESPONSE: usize = 24 * 1024 * 1024;
 const MAX_COVER: usize = 4 * 1024 * 1024;
 const MAX_PAGE: u64 = 100_000;
 const MAX_PAGE_SIZE: u64 = 48;
@@ -37,6 +40,10 @@ const MAX_KEYWORD: usize = 100;
 /// for the rest, so memory stays bounded however long the file is.
 pub const MEDIA_CHUNK: u64 = 2 * 1024 * 1024;
 const MEDIA_TIMEOUT: Duration = Duration::from_secs(60);
+/// Downloads ask for at most this much per request, so one slow or dropped
+/// request costs little and every request ends within its own timeout.
+pub const DOWNLOAD_CHUNK: u64 = 8 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const MAX_TEXT: usize = 2 * 1024 * 1024;
 const SUBTITLE_EXTENSIONS: &[&str] = &["vtt", "lrc", "srt"];
 
@@ -567,6 +574,7 @@ impl AsmrSource {
         &self,
         url: &Url,
         range: Option<(u64, u64)>,
+        timeout: Duration,
     ) -> AsmrResult<reqwest::Response> {
         use reqwest::header::{ACCEPT, LOCATION, RANGE};
         let mut url = url.clone();
@@ -577,7 +585,7 @@ impl AsmrSource {
             let mut builder = self
                 .client
                 .get(url.clone())
-                .timeout(MEDIA_TIMEOUT)
+                .timeout(timeout)
                 .header(ACCEPT, "*/*");
             if let Some((start, end)) = range {
                 builder = builder.header(RANGE, format!("bytes={start}-{end}"));
@@ -608,7 +616,7 @@ impl AsmrSource {
         }
         let end = range.capped_end();
         let mut response = self
-            .media_request(&media.url, Some((range.start, end)))
+            .media_request(&media.url, Some((range.start, end)), MEDIA_TIMEOUT)
             .await?;
         let status = response.status().as_u16();
         media_status(status)?;
@@ -651,6 +659,44 @@ impl AsmrSource {
         })
     }
 
+    /// Opens bytes `start..start + DOWNLOAD_CHUNK` (or to the end) of any file
+    /// of a work, for saving. The host must honour the range, except that a
+    /// whole-file answer is accepted for a file that starts at zero.
+    pub async fn download(&self, media: &AsmrMedia, start: u64) -> AsmrResult<AsmrDownload> {
+        let end = start.saturating_add(DOWNLOAD_CHUNK - 1);
+        let url = media.download.as_ref().unwrap_or(&media.url);
+        let response = self
+            .media_request(url, Some((start, end)), DOWNLOAD_TIMEOUT)
+            .await?;
+        let status = response.status().as_u16();
+        media_status(status)?;
+        let (total, length) = if status == 206 {
+            let (first, last, total) = response
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(parse_content_range)
+                .ok_or(error("ASMR_RESPONSE_INVALID"))?;
+            let total = total.ok_or(error("ASMR_RESPONSE_INVALID"))?;
+            if first != start || last > end || last >= total {
+                return Err(error("ASMR_RESPONSE_INVALID"));
+            }
+            (total, last - first + 1)
+        } else if start == 0 {
+            let total = response
+                .content_length()
+                .ok_or(error("ASMR_RESPONSE_INVALID"))?;
+            (total, total)
+        } else {
+            return Err(error("ASMR_RANGE_UNSUPPORTED"));
+        };
+        Ok(AsmrDownload {
+            response,
+            total,
+            remaining: length,
+        })
+    }
+
     /// A subtitle file (VTT, LRC or SRT) as text.
     pub async fn subtitle(&self, media: &AsmrMedia) -> AsmrResult<String> {
         let subtitle = media
@@ -659,7 +705,7 @@ impl AsmrSource {
         if media.kind != AsmrFileKind::Text || !subtitle {
             return Err(error("ASMR_INVALID_INPUT"));
         }
-        let mut response = self.media_request(&media.url, None).await?;
+        let mut response = self.media_request(&media.url, None, MEDIA_TIMEOUT).await?;
         media_status(response.status().as_u16())?;
         if response
             .content_length()
@@ -715,6 +761,37 @@ fn image_type(bytes: &[u8]) -> Option<&'static str> {
         Some("image/webp")
     } else {
         None
+    }
+}
+
+/// One open download request. `chunk` yields at most the requested bytes.
+pub struct AsmrDownload {
+    response: reqwest::Response,
+    /// The file's full size as the host reports it.
+    pub total: u64,
+    remaining: u64,
+}
+
+impl AsmrDownload {
+    pub async fn chunk(&mut self) -> AsmrResult<Option<Vec<u8>>> {
+        if self.remaining == 0 {
+            return Ok(None);
+        }
+        match self
+            .response
+            .chunk()
+            .await
+            .map_err(|_| error("ASMR_NETWORK"))?
+        {
+            None => Err(error("ASMR_NETWORK")),
+            Some(bytes) => {
+                let keep = usize::try_from(self.remaining)
+                    .unwrap_or(usize::MAX)
+                    .min(bytes.len());
+                self.remaining -= keep as u64;
+                Ok(Some(bytes[..keep].to_vec()))
+            }
+        }
     }
 }
 

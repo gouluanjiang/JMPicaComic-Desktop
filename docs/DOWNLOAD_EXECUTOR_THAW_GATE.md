@@ -217,3 +217,45 @@ and deletion of media. Same synthetic measurement after the change, 200 complete
 works: 0.2 MB ledger, about 20 ms per write, about 7 ms for a fresh parse that loads
 every proof file; 450 completed works fit (0.5 MB ledger). Tests are synthetic; no
 live source request or media download was run.
+
+## 2026-12-10 ASMR download review
+
+Scope: real downloads of asmr.one work files into a separate ASMR folder. On
+2026-12-10 the user approved the plan: tick files in a work's file tree (one version
+pre-ticked, best quality first), stage, verify, then move into the ASMR folder, with
+the queue shown beside comic downloads. Clicking "开始下载" authorizes exactly the
+ticked files of that work, as a comic download click does. JM/Pica code, documents
+and data are not touched.
+
+Evidence: an anonymous read-only probe the same day (a few track lists, 1 KiB Range
+reads at the start and end of one WAV and one MP3) found that media hosts answer
+`206` directly without a token, honour start and tail ranges, and report a total
+equal to the API's `size`; no content hash or ETag is offered. Stream addresses
+carry a date, so they are never stored: every run and every refused or missing
+address reads the track list again. The existing media host allowlist and
+one-redirect rule apply unchanged. There is no upstream download implementation to
+reuse, so no upstream review applies.
+
+Rules for this scope:
+
+- The ledger is its own document, `asmr-downloads.json`, so `downloads.json` and
+  older applications are unaffected. It holds work id, file ids, safe relative paths,
+  sizes, bytes received and the SHA-256 we compute; never URLs or tokens.
+- The ASMR root is chosen once (default `ASMR下载` beside the comic library) and is
+  bound by path and file-system identity; a changed identity stops work with
+  `ASMR_ROOT_CHANGED`. Nothing is written outside it.
+- Staging is `<root>/.asmr-staging/<task id>/`, one flat file per file id. A file is
+  complete only when its length equals the size the site lists at that run; a size
+  that changed since the task was created stops the task instead of mixing versions.
+- Promotion moves each verified file to `<root>/<RJ code title>/<relative path>`
+  with a no-replace rename. An existing file with the same size and SHA-256 counts as
+  already present; any other existing file stops the task with
+  `ASMR_TARGET_EXISTS` and keeps staging. Existing files are never overwritten.
+- Partial staging is never removed automatically. Only the explicit cleanup of an
+  abandoned task deletes that task's own staging files, by recorded name.
+- Network, host and sign-in failures pause or fail the task; they never prove a file
+  or work absent, and never mark a task complete.
+- No replacement, deletion of library files, local-library or inventory change is
+  added here; those stay separately gated.
+
+Tests are synthetic; the live check is the user's own download after review.

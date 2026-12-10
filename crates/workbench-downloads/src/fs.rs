@@ -352,6 +352,78 @@ impl Directory {
             .map_err(|_| error("DOWNLOAD_CLEANUP_INCOMPLETE"))?;
         Ok(())
     }
+    /// Moves `child` to `target`/`name` and fails if that name already exists;
+    /// an existing file is never replaced.
+    pub fn move_no_replace(&self, child: &str, target: &Directory, name_: &str) -> Result<()> {
+        name(child)?;
+        name(name_)?;
+        #[cfg(unix)]
+        {
+            use rustix::fs::{linkat, unlinkat, AtFlags};
+            linkat(&self.file, child, &target.file, name_, AtFlags::empty())
+                .map_err(|_| error("DOWNLOAD_FILE_EXISTS"))?;
+            unlinkat(&self.file, child, AtFlags::empty())
+                .map_err(|_| error("DOWNLOAD_COMMIT_UNCERTAIN"))?;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+            let wide = |path: &std::path::Path| {
+                let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+                let text = path.as_os_str();
+                let mut units: Vec<u16> = if text.len() >= 240
+                    && !text.to_string_lossy().starts_with(r"\\?\")
+                {
+                    std::ffi::OsStr::new(r"\\?\").encode_wide().chain(text.encode_wide()).collect()
+                } else {
+                    text.encode_wide().collect()
+                };
+                units.push(0);
+                units
+            };
+            let from = wide(&self.path.join(child));
+            let to = wide(&target.path.join(name_));
+            // Without MOVEFILE_REPLACE_EXISTING the call fails when `to` exists.
+            if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+                return Err(error("DOWNLOAD_FILE_EXISTS"));
+            }
+        }
+        Ok(())
+    }
+    /// Removes one regular file by name, whatever its content.
+    pub fn remove_file(&self, child: &str) -> Result<()> {
+        name(child)?;
+        drop(self.read(child)?);
+        #[cfg(unix)]
+        rustix::fs::unlinkat(&self.file, child, rustix::fs::AtFlags::empty())
+            .map_err(|_| error("DOWNLOAD_CLEANUP_INCOMPLETE"))?;
+        #[cfg(windows)]
+        std::fs::remove_file(self.path.join(child))
+            .map_err(|_| error("DOWNLOAD_CLEANUP_INCOMPLETE"))?;
+        Ok(())
+    }
+    /// Marks a child hidden in Explorer. Elsewhere a leading dot does that.
+    pub fn hide(&self, child: &str) -> Result<()> {
+        name(child)?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                GetFileAttributesW, SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN,
+                INVALID_FILE_ATTRIBUTES,
+            };
+            let mut wide: Vec<u16> = self.path.join(child).as_os_str().encode_wide().collect();
+            wide.push(0);
+            let current = unsafe { GetFileAttributesW(wide.as_ptr()) };
+            if current == INVALID_FILE_ATTRIBUTES
+                || unsafe { SetFileAttributesW(wide.as_ptr(), current | FILE_ATTRIBUTE_HIDDEN) } == 0
+            {
+                return Err(error("DOWNLOAD_WRITE_FAILED"));
+            }
+        }
+        Ok(())
+    }
     pub fn sync(&self) -> Result<()> {
         #[cfg(unix)]
         self.file

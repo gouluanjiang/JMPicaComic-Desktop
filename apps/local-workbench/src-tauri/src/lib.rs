@@ -1,5 +1,6 @@
 mod accounts;
 mod asmr;
+mod asmr_downloads;
 mod asmr_lyrics;
 mod browsing_markers;
 mod discovery;
@@ -222,6 +223,7 @@ fn app_builder<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         .manage(Arc::new(reader_windows::ReaderWindows::default()))
         .manage(Arc::new(updater::DesktopUpdater::default()))
         .manage(Arc::new(asmr::DesktopAsmr::default()))
+        .manage(Arc::new(asmr_downloads::DesktopAsmrDownloads::default()))
         .manage(Arc::new(asmr_lyrics::DesktopLyrics::default()))
         .on_window_event(|window, event| {
             // The subtitle window is not a reader window.
@@ -272,6 +274,12 @@ fn app_builder<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             asmr::asmr_playlist_create,
             asmr::asmr_playlist_edit,
             asmr::asmr_playlist_delete,
+            asmr_downloads::asmr_downloads_read,
+            asmr_downloads::asmr_download_work,
+            asmr_downloads::asmr_download_root_suggested,
+            asmr_downloads::asmr_download_root_choose,
+            asmr_downloads::asmr_download_start,
+            asmr_downloads::asmr_download_control,
             asmr_lyrics::asmr_lyrics_open,
             asmr_lyrics::asmr_lyrics_hide,
             asmr_lyrics::asmr_lyrics_close,

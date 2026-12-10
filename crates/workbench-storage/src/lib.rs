@@ -1,6 +1,7 @@
 //! Bounded, revisioned storage for the desktop preview's private UI documents.
 //!
 //! Library root paths are stored only as private metadata selected by the native picker.
+mod asmr_downloads;
 mod author_evidence;
 mod author_query;
 mod background;
@@ -25,6 +26,10 @@ mod windows_local_validation;
 mod windows_validation_support;
 mod work_date;
 
+pub use asmr_downloads::{
+    asmr_component_is_safe, AsmrDownloadFile, AsmrDownloadPhase, AsmrDownloadRoot, AsmrDownloadTask,
+    AsmrDownloadsDocument, AsmrFileState, MAX_ASMR_TASKS, MAX_ASMR_TASK_FILES,
+};
 pub use author_evidence::{
     author_credit_matches, discovery_record_matches_author, AuthorCreditIndex,
 };
