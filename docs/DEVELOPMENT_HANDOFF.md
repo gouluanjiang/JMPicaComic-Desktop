@@ -2,7 +2,12 @@
 
 ## 1.4.2 release preparation (2026-12-08)
 
-Not yet published. 1.4.2 ships performance and stability work on download
+Published 2026-12-08 (UTC 12:52), tag `v1.4.2` on `eb252a5`; built from the
+main merge commit (artifact `16142155055`). The in-app update to 1.4.2 has not
+been tried yet. Record:
+[RELEASE_1.4.2_2026-12-08.md](RELEASE_1.4.2_2026-12-08.md).
+
+1.4.2 ships performance and stability work on download
 bookkeeping; UI and functions are unchanged. Gate reviews are the two
 2026-12-08 sections of `DOWNLOAD_EXECUTOR_THAW_GATE.md`.
 

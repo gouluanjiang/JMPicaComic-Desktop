@@ -34,7 +34,7 @@
 | `MangaMonitor.Dev_1.4.1_x64-setup.exe` | `d02daf2cde9dd65a09dd3a676c6e109f3d672632cb8696ecefba58b0b98f098a` |
 | `manifest.json` | `6fab4bbd275d3d51f53ee6c23b33b2caaebfb4dbf4bc1f21dfa2d1321f7180be` |
 | `latest.json` | `5d46677b5150c1d3f2da262ef0e46f8935582b4909ee03f814c36e3f01231e98` |
-| `SHA256SUMS.txt` | `51f582294194e8e6291163a80fa1ff137281054c13ec720e3299760984c2a4f` |
+| `SHA256SUMS.txt` | `51f582294194e8e6291163a80fa1ff137281054c13ec720e3299760984c2a4f6` |
 
 安装后的主程序：`b02c90905859f323abc98bf601b76f58200dadf38df1652d851584a7c1ac16ac`。许可资源和文档的哈希见公开的 manifest。
 
