@@ -1005,7 +1005,7 @@ impl DesktopAsmrDownloads {
                 }
             })
             .collect();
-        tasks.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        tasks.sort_by_key(|task| std::cmp::Reverse(task.created_at));
         AsmrDownloadsView {
             root: document.root.as_ref().map(|root| display(&root.path)),
             suggested_root: if document.root.is_none() {
