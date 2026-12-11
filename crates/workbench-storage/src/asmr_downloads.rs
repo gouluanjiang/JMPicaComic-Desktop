@@ -106,8 +106,8 @@ fn text_ok(value: &str, limit: usize) -> bool {
 /// One Windows-safe path component, as the ASMR naming produces.
 pub fn asmr_component_is_safe(value: &str) -> bool {
     const RESERVED: &[&str] = &[
-        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
-        "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     ];
     let stem = value.split('.').next().unwrap_or_default().trim_end();
     !value.is_empty()
@@ -116,25 +116,35 @@ pub fn asmr_component_is_safe(value: &str) -> bool {
         && value.chars().count() <= MAX_COMPONENT
         && !value.ends_with(['.', ' '])
         && !value.starts_with(' ')
-        && !value
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
+        && !value.chars().any(|c| {
+            c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        })
         && !RESERVED.iter().any(|name| stem.eq_ignore_ascii_case(name))
 }
 
 fn hex64(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn task_id_ok(value: &str) -> bool {
     value.len() == 17
         && value.starts_with('a')
-        && value[1..].bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && value[1..]
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 impl AsmrDownloadTask {
     fn validate(&self) -> Result<()> {
-        let numbers = [self.revision, self.work_id, self.created_at, self.updated_at];
+        let numbers = [
+            self.revision,
+            self.work_id,
+            self.created_at,
+            self.updated_at,
+        ];
         if !task_id_ok(&self.id)
             || numbers.iter().any(|n| *n > MAX_SAFE_INTEGER)
             || self.work_id == 0

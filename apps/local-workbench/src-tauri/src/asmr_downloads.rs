@@ -128,15 +128,20 @@ fn walk(tracks: &[AsmrTrack], folders: &mut Vec<String>, out: &mut Vec<RemoteFil
 pub(crate) fn remote_of(detail: &AsmrWorkDetail) -> Remote<AsmrMedia> {
     let mut files = Vec::new();
     walk(&detail.tracks, &mut Vec::new(), &mut files);
-    let media: HashMap<u64, &AsmrMedia> =
-        detail.media.iter().map(|entry| (entry.file_id, entry)).collect();
+    let media: HashMap<u64, &AsmrMedia> = detail
+        .media
+        .iter()
+        .map(|entry| (entry.file_id, entry))
+        .collect();
     Remote {
         code: detail.work.code.clone(),
         title: detail.work.title.clone(),
         files: files
             .into_iter()
             .map(|file| RemoteFile {
-                media: file.media.and_then(|id| media.get(&id).map(|m| (*m).clone())),
+                media: file
+                    .media
+                    .and_then(|id| media.get(&id).map(|m| (*m).clone())),
                 file_id: file.file_id,
                 folders: file.folders,
                 title: file.title,
@@ -477,10 +482,22 @@ impl DesktopAsmrDownloads {
             Arc::new(blocking(move || root.staging(&id)).await?)
         };
         let patience = self.patience();
-        for file in task.files.iter().filter(|f| f.state == AsmrFileState::Pending) {
+        for file in task
+            .files
+            .iter()
+            .filter(|f| f.state == AsmrFileState::Pending)
+        {
             let outcome = self
                 .fetch_file(
-                    store, fetch, &task, file, &staging, &mut remote, &mut media, stop, &patience,
+                    store,
+                    fetch,
+                    &task,
+                    file,
+                    &staging,
+                    &mut remote,
+                    &mut media,
+                    stop,
+                    &patience,
                 )
                 .await?;
             if let Some(outcome) = outcome {
@@ -771,7 +788,11 @@ fn check_remote<M: Clone>(
         .filter_map(|file| file.file_id.map(|id| (id, file)))
         .collect();
     let mut media = HashMap::new();
-    for file in task.files.iter().filter(|f| f.state == AsmrFileState::Pending) {
+    for file in task
+        .files
+        .iter()
+        .filter(|f| f.state == AsmrFileState::Pending)
+    {
         let entry = listed.get(&file.file_id).ok_or(fail("ASMR_FILE_GONE"))?;
         if entry.size != Some(file.size) {
             return Err(fail("ASMR_SOURCE_CHANGED"));
@@ -1072,7 +1093,11 @@ pub(crate) async fn asmr_download_work<R: Runtime>(
     })
 }
 
-async fn set_root(store: &Arc<WorkbenchStore>, path: PathBuf, create: bool) -> Result<(), StoreError> {
+async fn set_root(
+    store: &Arc<WorkbenchStore>,
+    path: PathBuf,
+    create: bool,
+) -> Result<(), StoreError> {
     let root = blocking(move || asmr_prepare_root(&path, create)).await?;
     change(store, move |document| {
         let unfinished = document

@@ -238,7 +238,11 @@ fn downloads_ticked_files_verifies_and_saves_them_in_the_work_folder() {
     let task = s.wait(&id, Phase::Downloaded);
     s.idle();
     assert_eq!(task.folder, "RJ01234567 Synthetic： work");
-    let paths: Vec<&str> = task.files.iter().map(|f| f.relative_path.as_str()).collect();
+    let paths: Vec<&str> = task
+        .files
+        .iter()
+        .map(|f| f.relative_path.as_str())
+        .collect();
     assert_eq!(paths, ["wav/01.wav", "wav/01 (2).wav", "readme？.txt"]);
     assert_eq!(s.saved(&task, "wav/01.wav"), (0..37u8).collect::<Vec<_>>());
     assert_eq!(s.saved(&task, "wav/01 (2).wav"), b"second file");
@@ -313,7 +317,9 @@ fn pause_keeps_the_partial_file_and_resume_continues_it() {
     let paused = s.wait(&id, Phase::Paused);
     let received = paused.files[0].received;
     assert!(received > 0 && received < 600, "{received}");
-    let part = std::fs::metadata(s.staging(&id).join("f1.part")).unwrap().len();
+    let part = std::fs::metadata(s.staging(&id).join("f1.part"))
+        .unwrap()
+        .len();
     assert!(part >= received);
     s.idle();
     assert_eq!(
@@ -329,7 +335,10 @@ fn pause_keeps_the_partial_file_and_resume_continues_it() {
     );
     // Resuming asks only for the rest.
     let resumed = fetch.opens.load(Ordering::SeqCst) - opens;
-    assert!(resumed <= (600 - part as usize).div_ceil(64) + 1, "{resumed}");
+    assert!(
+        resumed <= (600 - part as usize).div_ceil(64) + 1,
+        "{resumed}"
+    );
     s.idle();
 }
 
@@ -426,10 +435,7 @@ fn a_restart_pauses_interrupted_tasks_and_abandoned_staging_is_cleaned_only_on_r
     assert_eq!(fetch.opens.load(Ordering::SeqCst), 0);
 
     // Another task of the same work waits for this one.
-    assert_eq!(
-        s.start(&fetch, &[3]).unwrap_err().code,
-        "ASMR_TASK_EXISTS"
-    );
+    assert_eq!(s.start(&fetch, &[3]).unwrap_err().code, "ASMR_TASK_EXISTS");
     assert_eq!(
         s.control(&fetch, &id, "cleanup").unwrap_err().code,
         "ASMR_ACTION_UNAVAILABLE"
@@ -534,7 +540,13 @@ fn planning_checks_the_ticked_files_against_the_site() {
     );
     // A download into a different folder does not count.
     document.tasks[0].root_key = "b".repeat(64);
-    assert_eq!(plan_task(&document, WORK, &[1], &remote).unwrap().files.len(), 1);
+    assert_eq!(
+        plan_task(&document, WORK, &[1], &remote)
+            .unwrap()
+            .files
+            .len(),
+        1
+    );
     document.tasks[0].phase = Phase::Paused;
     document.tasks[0].files[0].state = AsmrFileState::Pending;
     document.tasks[0].files[0].sha256 = None;

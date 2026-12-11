@@ -268,7 +268,8 @@ impl AsmrStaging {
     /// Empties the part file, for a host that ignored the requested range.
     pub fn restart(&self, file_id: u64) -> Result<File> {
         let file = self.directory.resume_file(&part_name(file_id))?;
-        file.set_len(0).map_err(|_| error("DOWNLOAD_WRITE_FAILED"))?;
+        file.set_len(0)
+            .map_err(|_| error("DOWNLOAD_WRITE_FAILED"))?;
         Ok(file)
     }
 
@@ -328,7 +329,10 @@ pub fn asmr_safe_component(raw: &str) -> String {
             .unwrap_or("")
             .to_owned();
         let keep = MAX_COMPONENT_CHARS - extension.chars().count();
-        let stem: String = name[..name.len() - extension.len()].chars().take(keep).collect();
+        let stem: String = name[..name.len() - extension.len()]
+            .chars()
+            .take(keep)
+            .collect();
         name = format!("{}{extension}", stem.trim_end().trim_end_matches('.'));
     }
     if name.is_empty() || name == "." || name == ".." {
@@ -358,7 +362,8 @@ fn numbered(name: &str, number: usize) -> String {
         _ => (name, ""),
     };
     let suffix = format!(" ({number})");
-    let keep = MAX_COMPONENT_CHARS.saturating_sub(suffix.chars().count() + extension.chars().count());
+    let keep =
+        MAX_COMPONENT_CHARS.saturating_sub(suffix.chars().count() + extension.chars().count());
     let stem: String = stem.chars().take(keep).collect();
     format!("{}{suffix}{extension}", stem.trim_end())
 }
@@ -390,7 +395,11 @@ pub fn asmr_relative_paths(files: &[(Vec<String>, String)]) -> Vec<String> {
             let base = asmr_safe_component(&path[depth]);
             let mut number = 1;
             let next = loop {
-                let name = if number == 1 { base.clone() } else { numbered(&base, number) };
+                let name = if number == 1 {
+                    base.clone()
+                } else {
+                    numbered(&base, number)
+                };
                 let candidate = join(&assigned, name);
                 match taken.get(&candidate.to_lowercase()) {
                     // Source folders whose safe names meet share one folder.
@@ -408,7 +417,11 @@ pub fn asmr_relative_paths(files: &[(Vec<String>, String)]) -> Vec<String> {
         let base = asmr_safe_component(file);
         let mut number = 1;
         let path = loop {
-            let name = if number == 1 { base.clone() } else { numbered(&base, number) };
+            let name = if number == 1 {
+                base.clone()
+            } else {
+                numbered(&base, number)
+            };
             let candidate = join(&assigned, name);
             if taken.contains_key(&candidate.to_lowercase()) {
                 number += 1;
@@ -473,14 +486,19 @@ mod tests {
         );
         let hash = staging.complete(7, 6).unwrap();
         assert_eq!(
-            root.promote(TASK, "RJ01 作品", "wav/01.wav", 7, 6, &hash).unwrap(),
+            root.promote(TASK, "RJ01 作品", "wav/01.wav", 7, 6, &hash)
+                .unwrap(),
             AsmrPromotion::Moved
         );
-        let target = Path::new(&bound.path).join("RJ01 作品").join("wav").join("01.wav");
+        let target = Path::new(&bound.path)
+            .join("RJ01 作品")
+            .join("wav")
+            .join("01.wav");
         assert_eq!(std::fs::read(&target).unwrap(), b"abcdef");
         // Repeating after a crash finds the identical file in place.
         assert_eq!(
-            root.promote(TASK, "RJ01 作品", "wav/01.wav", 7, 6, &hash).unwrap(),
+            root.promote(TASK, "RJ01 作品", "wav/01.wav", 7, 6, &hash)
+                .unwrap(),
             AsmrPromotion::AlreadyPresent
         );
         assert!(root.present("RJ01 作品", "wav/01.wav", 6).unwrap());
@@ -495,7 +513,11 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"abcdef");
         root.finish(TASK).unwrap();
         assert!(
-            Path::new(&bound.path).join(ASMR_STAGING).join(TASK).join("f8").exists(),
+            Path::new(&bound.path)
+                .join(ASMR_STAGING)
+                .join(TASK)
+                .join("f8")
+                .exists(),
             "staging still holds file 8"
         );
         root.cleanup(TASK, &[8]).unwrap();
@@ -527,7 +549,10 @@ mod tests {
         };
         asmr_write(&mut file, b"toolong").unwrap();
         drop(file);
-        assert!(matches!(staging.open(5, 2).unwrap(), AsmrPart::Partial(_, 0)));
+        assert!(matches!(
+            staging.open(5, 2).unwrap(),
+            AsmrPart::Partial(_, 0)
+        ));
         drop(staging);
         drop(root);
         let path = Path::new(&bound.path);
@@ -561,7 +586,13 @@ mod tests {
         ]);
         assert_eq!(
             paths,
-            ["wav/01.wav", "wav/01 (2).wav", "a？.txt", "a？ (2).txt", "wav (2)"]
+            [
+                "wav/01.wav",
+                "wav/01 (2).wav",
+                "a？.txt",
+                "a？ (2).txt",
+                "wav (2)"
+            ]
         );
         for path in &paths {
             assert!(path.split('/').all(asmr_component_is_safe));

@@ -372,13 +372,15 @@ impl Directory {
             let wide = |path: &std::path::Path| {
                 let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
                 let text = path.as_os_str();
-                let mut units: Vec<u16> = if text.len() >= 240
-                    && !text.to_string_lossy().starts_with(r"\\?\")
-                {
-                    std::ffi::OsStr::new(r"\\?\").encode_wide().chain(text.encode_wide()).collect()
-                } else {
-                    text.encode_wide().collect()
-                };
+                let mut units: Vec<u16> =
+                    if text.len() >= 240 && !text.to_string_lossy().starts_with(r"\\?\") {
+                        std::ffi::OsStr::new(r"\\?\")
+                            .encode_wide()
+                            .chain(text.encode_wide())
+                            .collect()
+                    } else {
+                        text.encode_wide().collect()
+                    };
                 units.push(0);
                 units
             };
@@ -417,7 +419,8 @@ impl Directory {
             wide.push(0);
             let current = unsafe { GetFileAttributesW(wide.as_ptr()) };
             if current == INVALID_FILE_ATTRIBUTES
-                || unsafe { SetFileAttributesW(wide.as_ptr(), current | FILE_ATTRIBUTE_HIDDEN) } == 0
+                || unsafe { SetFileAttributesW(wide.as_ptr(), current | FILE_ATTRIBUTE_HIDDEN) }
+                    == 0
             {
                 return Err(error("DOWNLOAD_WRITE_FAILED"));
             }
