@@ -17,10 +17,11 @@ test("ticking files of a work queues them after the ASMR folder is chosen", asyn
   // Recommended: one of the two equal versions with its subtitle, the
   // bonus and the video; the other version and a file without an address
   // stay unticked.
+  // A folder's own items, not those of the folders around it.
   const box = (folder: string, name: string) =>
-    picker
-      .locator(".asmr-folder")
-      .filter({ has: page.getByLabel(`选择文件夹 ${folder}`, { exact: true }) })
+    page
+      .getByLabel(`选择文件夹 ${folder}`, { exact: true })
+      .locator("xpath=ancestor::li[1]")
       .getByRole("checkbox", { name, exact: true });
   await expect(
     page.getByLabel("选择文件夹 SEあり", { exact: true }),

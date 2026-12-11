@@ -108,6 +108,7 @@ function PickTree({ tracks, ...props }: PickProps & { tracks: AsmrTrack[] }) {
             >
               <input
                 type="checkbox"
+                aria-label={track.title}
                 checked={can && props.selected.has(id!)}
                 disabled={!can}
                 onChange={(event) =>
