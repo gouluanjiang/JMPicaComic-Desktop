@@ -541,7 +541,12 @@ impl DesktopAsmrDownloads {
                 if let Some(entry) = task.files.iter_mut().find(|f| f.file_id == file.file_id) {
                     entry.state = AsmrFileState::Saved;
                 }
-                touch(task);
+                // The ledger allows "every file saved" only on a finished task.
+                if task.files.iter().all(|f| f.state == AsmrFileState::Saved) {
+                    set_phase(task, Phase::Downloaded, None);
+                } else {
+                    touch(task);
+                }
                 Ok(())
             })
             .await?;
@@ -552,7 +557,9 @@ impl DesktopAsmrDownloads {
         let id = task.id.clone();
         change(store, move |document| {
             let task = task_mut(document, &id)?;
-            if task.files.iter().all(|f| f.state == AsmrFileState::Saved) {
+            if task.phase == Phase::Downloaded {
+                Ok(())
+            } else if task.files.iter().all(|f| f.state == AsmrFileState::Saved) {
                 set_phase(task, Phase::Downloaded, None);
                 Ok(())
             } else {
