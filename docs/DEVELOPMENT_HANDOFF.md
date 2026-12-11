@@ -720,6 +720,10 @@ The user approved the [browsing and download experience plan](archive/desktop-de
 
 For this batch, the user explicitly removed the second confirmation for both single and batch downloads. Clicking download authorizes those selected works; source/session/root/revision checks, no-overwrite behavior, and download history remain. This current instruction supersedes historical requirements to show another download confirmation. No release or replacement of installed 1.0.1 has occurred.
 
+## ASMR downloads (2026-12-10, awaiting live acceptance)
+
+The user approved ASMR downloads on 2026-12-10 (gate section "2026-12-10 ASMR download review"). In a work's details, "下载" ticks files (recommended: the best-sounding version of each set of alternatives, its subtitles and extras), and "开始下载" authorizes exactly those files. Files go into one dedicated ASMR folder, chosen on first use (suggested: `ASMR下载` beside the comic library), one sub-folder per work. They never go into the comic library or inventory. The queue is under ASMR → 下载队列 and also at the bottom of the comic download queue; settings → 下载 holds the folder. Merge waits for the user's live test. Next steps: a local ASMR library page with offline playback and "已下载" badges, then filling in files a work adds later.
+
 ## Continuing development
 
 The user additionally authorized the [author catalog coverage repair](archive/desktop-development/AUTHOR_CATALOG_COVERAGE_2026-09-29.md), followed by individual known-gap retests, saved-evidence cross-checks, both-source full checks of the current following list, continuous recent-feed supplementation and investigation of newly found discrepancies. The privately maintained acceptance list contains 28 works (the user's initial “8” was explicitly corrected to 28). That bounded verification campaign is complete as recorded above; user acceptance remains pending. Metadata observations may supplement the author catalog, but must not change ownership, download history or source pagination baselines. Real plans, account metadata and results stay outside Git.

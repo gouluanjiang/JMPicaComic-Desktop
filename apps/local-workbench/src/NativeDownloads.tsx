@@ -1,3 +1,4 @@
+import { AsmrDownloadQueue } from "./asmr/AsmrDownloads.tsx";
 import {
   useEffect,
   useMemo,
@@ -1150,6 +1151,7 @@ export function NativeDownloads({
             </p>
           </div>
         )}
+        {active && <AsmrDownloadQueue compact />}
       </div>
     </>
   );

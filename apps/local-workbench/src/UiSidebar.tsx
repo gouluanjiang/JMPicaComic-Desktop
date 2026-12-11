@@ -43,6 +43,7 @@ const asmrGroups: { label: string; entries: AsmrEntry[] }[] = [
     entries: [
       { id: "asmr-favourites", label: "我的收藏", icon: "heart" },
       { id: "asmr-playlists", label: "播放列表", icon: "list" },
+      { id: "asmr-downloads", label: "下载队列", icon: "download" },
     ],
   },
   {

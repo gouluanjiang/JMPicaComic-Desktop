@@ -150,6 +150,30 @@ export async function installAsmr(page: Page) {
       pageSize: 20,
       total: playlists.length,
     });
+    // A synthetic download queue; nothing is written anywhere.
+    const SUGGESTED = "D:\\合成\\ASMR下载";
+    let downloadRoot: string | null = null;
+    type Task = Record<string, unknown> & {
+      id: string;
+      workId: number;
+      phase: string;
+      fileIds: number[];
+    };
+    let tasks: Task[] = [];
+    const actionsFor: Record<string, string[]> = {
+      downloading: ["pause", "abandon"],
+      paused: ["resume", "abandon"],
+      abandoned: ["cleanup"],
+      downloaded: ["reveal"],
+    };
+    const view = () => ({
+      root: downloadRoot,
+      suggestedRoot: downloadRoot ? null : SUGGESTED,
+      tasks: tasks.map(({ fileIds: _fileIds, ...task }) => ({
+        ...task,
+        actions: actionsFor[task.phase],
+      })),
+    });
     bridge.invoke = (command, args = {}) => {
       if (!command.startsWith("asmr_")) return invoke(command, args);
       window.asmrCalls.push({ command, args: structuredClone(args) });
@@ -315,6 +339,68 @@ export async function installAsmr(page: Page) {
         case "asmr_lyrics_close":
         case "asmr_lyrics_line":
           return Promise.resolve(null);
+        case "asmr_downloads_read":
+          return Promise.resolve(view());
+        case "asmr_download_work": {
+          const own = tasks.filter((task) => task.workId === args.workId);
+          return Promise.resolve({
+            savedFileIds: own
+              .filter((task) => task.phase === "downloaded")
+              .flatMap((task) => task.fileIds),
+            queuedFileIds: own
+              .filter(
+                (task) => !["downloaded", "abandoned"].includes(task.phase),
+              )
+              .flatMap((task) => task.fileIds),
+            root: downloadRoot,
+          });
+        }
+        case "asmr_download_root_suggested":
+          downloadRoot = SUGGESTED;
+          return Promise.resolve(view());
+        case "asmr_download_root_choose":
+          downloadRoot = "E:\\合成选择";
+          return Promise.resolve(view());
+        case "asmr_download_start": {
+          if (!downloadRoot)
+            return Promise.reject({ code: "ASMR_ROOT_REQUIRED" });
+          const workId = args.workId as number;
+          const fileIds = args.fileIds as number[];
+          tasks = [
+            {
+              id: `a${String(tasks.length + 1).padStart(16, "0")}`,
+              workId,
+              code: `RJ0${workId}`,
+              title: `合成音声作品 ${workId - 1_000_000}`,
+              folder: `RJ0${workId} 合成音声作品`,
+              phase: "downloading",
+              errorCode: null,
+              filesDone: 1,
+              filesTotal: fileIds.length,
+              bytesDone: 1000,
+              bytesTotal: fileIds.length * 1000,
+              createdAt: 1 + tasks.length,
+              updatedAt: 1 + tasks.length,
+              fileIds,
+            },
+            ...tasks,
+          ];
+          return Promise.resolve(view());
+        }
+        case "asmr_download_control": {
+          const task = tasks.find((entry) => entry.id === args.taskId);
+          if (!task) return Promise.reject({ code: "ASMR_TASK_MISSING" });
+          const next: Record<string, string> = {
+            pause: "paused",
+            resume: "downloading",
+            abandon: "abandoned",
+          };
+          if (args.action === "cleanup")
+            tasks = tasks.filter((entry) => entry !== task);
+          else if (args.action !== "reveal")
+            task.phase = next[args.action as string];
+          return Promise.resolve(view());
+        }
         case "asmr_lyrics_current":
           return Promise.resolve({ text: "桌面字幕测试", title: "01.wav" });
       }

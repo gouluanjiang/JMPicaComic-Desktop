@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Icon } from "../icons.tsx";
 import { AsmrMyReview, AsmrPlaylistPicker } from "./AsmrAccountActions.tsx";
+import { AsmrDownloadPicker } from "./AsmrDownloads.tsx";
 import { noteProgress } from "./asmr-marks.ts";
 import { chooseGroup, playGroups, seKind } from "./asmr-media.ts";
 import type { PlayGroup } from "./asmr-media.ts";
@@ -227,6 +228,7 @@ export function AsmrDetailPanel({
   onClose,
   onOpenWork,
   onRelated,
+  onOpenDownloads,
 }: {
   id: number;
   /** Signed in, the panel shows and changes the listener's mark and lists. */
@@ -235,7 +237,10 @@ export function AsmrDetailPanel({
   onClose(): void;
   onOpenWork(id: number): void;
   onRelated: OpenRelated;
+  onOpenDownloads(): void;
 }) {
+  const [picking, setPicking] = useState(false);
+  const [queued, setQueued] = useState(false);
   const [detail, setDetail] = useState<AsmrWorkDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -375,10 +380,42 @@ export function AsmrDetailPanel({
             groups={groups}
             playing={playing}
           />
-          <h3 className="asmr-detail-subtitle">
-            文件 · {countFiles(detail.tracks)} 个
-          </h3>
-          {detail.tracks.length ? (
+          <div className="asmr-files-head">
+            <h3 className="asmr-detail-subtitle">
+              文件 · {countFiles(detail.tracks)} 个
+            </h3>
+            {detail.tracks.length > 0 && !picking && (
+              <button
+                className="asmr-secondary-button"
+                data-testid="asmr-download-pick"
+                onClick={() => {
+                  setQueued(false);
+                  setPicking(true);
+                }}
+              >
+                <Icon name="download" size={16} />
+                下载
+              </button>
+            )}
+          </div>
+          {queued && (
+            <p className="asmr-download-note" role="status">
+              已加入 ASMR 下载队列。
+              <button className="asmr-text-button" onClick={onOpenDownloads}>
+                查看下载队列
+              </button>
+            </p>
+          )}
+          {picking ? (
+            <AsmrDownloadPicker
+              workId={work.id}
+              tracks={detail.tracks}
+              onDone={(done) => {
+                setPicking(false);
+                setQueued(done);
+              }}
+            />
+          ) : detail.tracks.length ? (
             <TrackTree
               tracks={detail.tracks}
               depth={0}

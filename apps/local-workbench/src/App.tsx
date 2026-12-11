@@ -53,6 +53,7 @@ import { isDesktopRuntime } from "./runtime.ts";
 import type { UiSection } from "./UiSidebar.tsx";
 import { AsmrWorkspace as AsmrWorkspacePage } from "./asmr/AsmrWorkspace.tsx";
 import type { AsmrDestination } from "./asmr/AsmrWorkspace.tsx";
+import { AsmrDownloadSettings } from "./asmr/AsmrDownloads.tsx";
 
 const SECTION_KEY = "jmpicacomic.section";
 function readSection(): UiSection {
@@ -2364,10 +2365,13 @@ export default function App() {
         }
         downloadPanel={
           persistence.native ? (
-            <DownloadSettingsPanel
-              downloads={downloads}
-              onOpenQueue={() => navigate("queue")}
-            />
+            <>
+              <DownloadSettingsPanel
+                downloads={downloads}
+                onOpenQueue={() => navigate("queue")}
+              />
+              <AsmrDownloadSettings />
+            </>
           ) : undefined
         }
         libraryPanel={

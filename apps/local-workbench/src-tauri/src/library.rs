@@ -26,7 +26,7 @@ pub(crate) async fn library_reveal<R: Runtime>(
 }
 
 #[cfg(windows)]
-fn reveal_location(path: &std::path::Path) -> Result<(), StoreError> {
+pub(crate) fn reveal_location(path: &std::path::Path) -> Result<(), StoreError> {
     with_shell_item(path, |item| unsafe {
         // cidl=0 opens the containing folder and selects the single item.
         // https://learn.microsoft.com/windows/win32/api/shlobj_core/nf-shlobj_core-shopenfolderandselectitems
@@ -111,7 +111,7 @@ fn shell_parses_canonical_unicode_file_and_directory_without_opening_explorer() 
 }
 
 #[cfg(not(windows))]
-fn reveal_location(_path: &std::path::Path) -> Result<(), StoreError> {
+pub(crate) fn reveal_location(_path: &std::path::Path) -> Result<(), StoreError> {
     Err(StoreError {
         code: "LIBRARY_REVEAL_UNSUPPORTED",
     })

@@ -1,7 +1,9 @@
 //! Explicitly approved JM/Pica desktop download queues. No production inventory,
 //! phone-library mutation, restart-time network execution or final-output deletion.
 //! Explicit abandoned-task cleanup is limited to its recorded, verified staging.
+//! `asmr` holds the file side of ASMR downloads (see the 2026-12-10 gate review).
 mod adapter;
+pub mod asmr;
 mod fs;
 mod inventory;
 mod materialize;

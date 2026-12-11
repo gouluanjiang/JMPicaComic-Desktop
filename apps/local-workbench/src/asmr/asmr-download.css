@@ -1,0 +1,176 @@
+/* ASMR downloads: the file picker in a work's details and the queue, which
+   also shows on the comic download page (outside the ASMR theme). */
+.asmr-download-queue,
+.asmr-download-picker {
+  --dl-line: var(--asmr-line, var(--line));
+  --dl-muted: var(--asmr-muted, var(--muted));
+  --dl-primary: var(--asmr-primary, var(--accent));
+}
+.asmr-files-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}
+.asmr-files-head .asmr-detail-subtitle {
+  margin: 0;
+}
+.asmr-files-head .asmr-secondary-button {
+  display: inline-flex;
+  height: 30px;
+  padding: 0 12px;
+}
+.asmr-download-note {
+  margin: 6px 0;
+  font-size: 13px;
+}
+.asmr-pick-tools {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.asmr-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.asmr-pick-row input[type="checkbox"] {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0 0 0 4px;
+  accent-color: var(--dl-primary);
+}
+.asmr-pick-folder {
+  border-bottom: 1px solid var(--dl-line);
+}
+.asmr-pick-folder .asmr-folder-toggle {
+  border-bottom: 0;
+}
+label.asmr-pick-row {
+  cursor: pointer;
+}
+.asmr-pick-row.disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.asmr-pick-footer,
+.asmr-download-root {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--dl-line);
+  border-radius: 8px;
+  background: var(--asmr-surface, var(--surface, #fff));
+}
+.asmr-pick-footer > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.asmr-download-root {
+  flex-direction: column;
+  align-items: stretch;
+}
+.asmr-download-root p {
+  margin: 0;
+}
+.asmr-download-root code,
+.asmr-download-rootline code {
+  overflow-wrap: anywhere;
+}
+.asmr-download-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 980px;
+}
+.native-downloads .asmr-download-queue {
+  margin-top: 24px;
+}
+.asmr-download-heading {
+  margin: 0;
+  font-size: 18px;
+}
+.asmr-download-rootline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.asmr-download-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.asmr-download-task {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--dl-line);
+  border-radius: 8px;
+}
+.asmr-download-head,
+.asmr-download-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.asmr-download-title {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+button.asmr-download-title {
+  cursor: pointer;
+}
+button.asmr-download-title:hover {
+  color: var(--dl-primary);
+}
+.asmr-download-phase,
+.asmr-download-meta {
+  color: var(--dl-muted);
+  font-size: 12px;
+}
+.asmr-download-task.phase-error .asmr-download-phase,
+.asmr-download-error {
+  color: #d9534f;
+}
+.asmr-download-task.phase-downloaded .asmr-download-phase {
+  color: var(--dl-primary);
+}
+.asmr-download-bar {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--dl-line);
+}
+.asmr-download-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--dl-primary);
+  transition: width 0.3s ease;
+}
+.asmr-download-actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}

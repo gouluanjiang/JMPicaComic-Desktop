@@ -276,10 +276,15 @@ fn track_trees_are_bounded() {
         node = json!({"type": "folder", "title": "f", "children": [node]});
     }
     assert!(types::tracks(&json!([node]), 1).is_err());
-    let wide: Vec<Value> = (0..6000)
-        .map(|index| json!({"type": "audio", "title": format!("{index}.mp3")}))
-        .collect();
-    assert!(types::tracks(&json!(wide), 1).is_err());
+    // Large works list about 5,200 files; far more is refused.
+    let wide = |count: usize| -> Value {
+        (0..count)
+            .map(|index| json!({"type": "audio", "title": format!("{index}.mp3")}))
+            .collect::<Vec<_>>()
+            .into()
+    };
+    assert_eq!(types::tracks(&wide(6000), 1).unwrap().0.len(), 6000);
+    assert!(types::tracks(&wide(20_001), 1).is_err());
 }
 
 #[test]

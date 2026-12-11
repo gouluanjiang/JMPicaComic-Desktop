@@ -14,7 +14,8 @@ const MAX_VOICE_ACTORS: usize = 50;
 const MAX_EDITIONS: usize = 16;
 const MAX_PAGE_WORKS: usize = 100;
 const MAX_INDEX: usize = 20_000;
-const MAX_TRACK_NODES: usize = 5_000;
+/// Popular works reach about 5,200 files and folders.
+const MAX_TRACK_NODES: usize = 20_000;
 const MAX_TRACK_DEPTH: usize = 12;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -166,6 +167,8 @@ pub struct AsmrMedia {
     pub kind: AsmrFileKind,
     pub title: String,
     pub url: Url,
+    /// The site's download address, used for saving when it is listed.
+    pub download: Option<Url>,
 }
 
 impl AsmrMedia {
@@ -481,6 +484,7 @@ fn track(value: &Value, depth: usize, walk: &mut TrackWalk<'_>) -> AsmrResult<Op
             kind,
             title: title.clone(),
             url,
+            download: media_url(&value["mediaDownloadUrl"]),
         });
     }
     Ok(Some(AsmrTrack::File {

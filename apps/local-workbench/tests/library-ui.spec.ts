@@ -68,9 +68,11 @@ test.afterEach(async ({ page }) => {
   const forbidden = await page.evaluate(() =>
     (window.libraryTest?.calls ?? []).filter(
       (call) =>
-        !["jm_download_read", "download_inventory_read"].includes(
-          call.command,
-        ) &&
+        ![
+          "jm_download_read",
+          "download_inventory_read",
+          "asmr_downloads_read",
+        ].includes(call.command) &&
         /download|enqueue|delete|remove_file|move_file|source_set_favorite|source_favorite|production|promote/.test(
           call.command,
         ),

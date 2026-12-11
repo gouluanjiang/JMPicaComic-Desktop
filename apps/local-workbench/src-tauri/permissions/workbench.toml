@@ -28,6 +28,11 @@ description = "Read the ASMR catalog: listings, search, circles, voice actors, t
 commands.allow = ["asmr_works", "asmr_popular", "asmr_search", "asmr_related", "asmr_index", "asmr_work", "asmr_cover", "asmr_subtitle", "asmr_account", "asmr_login", "asmr_logout", "asmr_reviews", "asmr_playlists", "asmr_playlist_works", "asmr_review_set", "asmr_review_delete", "asmr_work_playlists", "asmr_playlist_change", "asmr_playlist_create", "asmr_playlist_edit", "asmr_playlist_delete","asmr_lyrics_open", "asmr_lyrics_hide", "asmr_lyrics_close", "asmr_lyrics_line"]
 
 [[permission]]
+identifier = "workbench-asmr-downloads"
+description = "ASMR downloads (gate review 2026-12-10): read the ASMR download queue, bind the ASMR folder (the suggested folder beside the comic library or one picked in the native dialog), queue exactly the ticked files of one work by file id, pause, resume, retry, abandon, clean up an abandoned task's staging, and show a finished work's folder in Explorer. Media addresses and file paths are chosen natively; the renderer sends only ids."
+commands.allow = ["asmr_downloads_read", "asmr_download_work", "asmr_download_root_suggested", "asmr_download_root_choose", "asmr_download_start", "asmr_download_control"]
+
+[[permission]]
 identifier = "workbench-asmr-lyrics"
 description = "The desktop subtitle window: read the latest subtitle line and close itself. No catalog, media, accounts or paths."
 commands.allow = ["asmr_lyrics_current", "asmr_lyrics_close"]
