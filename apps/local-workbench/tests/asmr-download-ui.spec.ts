@@ -48,6 +48,9 @@ test("ticking files of a work queues them after the ASMR folder is chosen", asyn
   await expect(root).toContainText("D:\\合成\\ASMR下载");
   await root.getByRole("button", { name: "使用这个文件夹" }).click();
   await expect(detail).toContainText("已加入 ASMR 下载队列");
+  await expect(
+    detail.getByRole("button", { name: "查看下载队列" }),
+  ).toBeVisible();
   const started = await calls(page, "asmr_download_start");
   expect(started).toHaveLength(2);
   expect((started[1].args.fileIds as number[]).sort((a, b) => a - b)).toEqual([
@@ -61,7 +64,9 @@ test("ticking files of a work queues them after the ASMR folder is chosen", asyn
   await expect(picker).toContainText("在队列中");
   await picker.getByRole("button", { name: "取消" }).click();
 
-  await detail.getByRole("button", { name: "查看下载队列" }).click();
+  // Cancelling clears the notice; the sidebar still leads to the queue.
+  await expect(detail).not.toContainText("已加入 ASMR 下载队列");
+  await page.getByTestId("nav-asmr-downloads").click();
   const queue = page.getByTestId("asmr-download-queue");
   await expect(queue).toContainText("D:\\合成\\ASMR下载");
   const task = queue.getByTestId("asmr-download-task");

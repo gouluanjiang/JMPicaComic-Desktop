@@ -208,7 +208,12 @@ impl Setup {
             if task.phase == phase && current_task(&self.downloads).as_deref() != Some(id) {
                 return task;
             }
-            assert!(Instant::now() < until, "stuck in {:?}", task.phase);
+            assert!(
+                Instant::now() < until,
+                "stuck in {:?} ({:?})",
+                task.phase,
+                task.error_code
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
     }
