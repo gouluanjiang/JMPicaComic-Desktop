@@ -520,6 +520,8 @@ mod tests {
                 .exists(),
             "staging still holds file 8"
         );
+        // Windows cannot remove a folder that still has an open handle.
+        drop(staging);
         root.cleanup(TASK, &[8]).unwrap();
         assert!(!Path::new(&bound.path).join(ASMR_STAGING).exists());
     }

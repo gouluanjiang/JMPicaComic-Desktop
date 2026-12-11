@@ -299,7 +299,8 @@ mod tests {
 
     #[test]
     fn unsafe_paths_and_inconsistent_states_are_refused() {
-        let cases: Vec<Box<dyn Fn(&mut AsmrDownloadTask)>> = vec![
+        type Break = Box<dyn Fn(&mut AsmrDownloadTask)>;
+        let cases: Vec<Break> = vec![
             Box::new(|t| t.files[0].relative_path = "../x.wav".into()),
             Box::new(|t| t.files[0].relative_path = "wav/a:b.wav".into()),
             Box::new(|t| t.files[0].relative_path = "wav/CON.wav".into()),
