@@ -577,6 +577,9 @@ export async function installWorkflow(
               case "plugin:window|toggle_maximize":
               case "plugin:window|close":
                 return null;
+              // The download queue and settings pages also list ASMR downloads.
+              case "asmr_downloads_read":
+                return { root: null, suggestedRoot: null, tasks: [] };
               // Asked by the real runtime's window only (see WindowControls).
               case "plugin:window|is_maximized":
               case "plugin:window|is_fullscreen":

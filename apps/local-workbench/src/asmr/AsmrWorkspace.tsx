@@ -46,6 +46,7 @@ import type {
   AsmrRelation,
   AsmrWork,
 } from "./asmr-types.ts";
+import { AsmrDownloadQueue } from "./AsmrDownloads.tsx";
 import "./asmr.css";
 
 export type AsmrTheme = "light" | "dark";
@@ -58,7 +59,8 @@ export type AsmrDestination =
   | "asmr-playlists"
   | "asmr-circles"
   | "asmr-tags"
-  | "asmr-voice-actors";
+  | "asmr-voice-actors"
+  | "asmr-downloads";
 
 type View =
   | { kind: "home" }
@@ -69,7 +71,8 @@ type View =
   | { kind: "playlist"; id: string; name: string }
   | { kind: "search"; keyword: string }
   | { kind: "related"; relation: AsmrRelation; id: string; name: string }
-  | { kind: "index"; index: AsmrIndexKind };
+  | { kind: "index"; index: AsmrIndexKind }
+  | { kind: "downloads" };
 
 type ViewMode = "grid" | "cards";
 
@@ -129,6 +132,8 @@ export function viewFor(destination: AsmrDestination): View {
       return { kind: "index", index: "tags" };
     case "asmr-voice-actors":
       return { kind: "index", index: "voiceActors" };
+    case "asmr-downloads":
+      return { kind: "downloads" };
     default:
       return { kind: "home" };
   }
@@ -154,6 +159,8 @@ function titleFor(view: View): string {
       return `${relationTitles[view.relation]}：${view.name}`;
     case "index":
       return indexTitles[view.index];
+    case "downloads":
+      return "下载队列";
   }
 }
 
@@ -994,6 +1001,9 @@ export function AsmrWorkspace({
     case "index":
       body = <IndexView kind={view.index} onRelated={openRelated} />;
       break;
+    case "downloads":
+      body = <AsmrDownloadQueue onOpen={setSelected} />;
+      break;
   }
   return (
     <div
@@ -1056,6 +1066,7 @@ export function AsmrWorkspace({
             onClose={() => setSelected(null)}
             onOpenWork={setSelected}
             onRelated={openRelated}
+            onOpenDownloads={() => go({ kind: "downloads" })}
           />
         )}
       </div>
