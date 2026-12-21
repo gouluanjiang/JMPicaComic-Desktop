@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Config {
+pub(super) struct Config {
     address: Ipv4Addr,
     local_address: Ipv4Addr,
     port: u16,
@@ -21,7 +21,7 @@ fn digest_id(s: &str) -> bool {
 }
 
 impl Config {
-    fn client(&self) -> Result<Client> {
+    pub(super) fn client(&self) -> Result<Client> {
         if !self.address.is_private()
             || !self.local_address.is_private()
             || self.address == self.local_address
@@ -145,7 +145,7 @@ impl<B: SourceBackend, V: Vault + 'static> AccountService<B, V> {
         });
     }
 
-    async fn private_round(
+    pub(super) async fn private_round(
         &self,
         config: &Config,
         client: &Client,

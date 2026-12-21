@@ -1,0 +1,47 @@
+[Unit]
+Description=Private metadata monitor (WireGuard only)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=4
+
+[Service]
+Type=simple
+Slice=workbenchjobs.slice
+DynamicUser=yes
+StateDirectory=private-monitor
+StateDirectoryMode=0700
+WorkingDirectory=/opt/private-monitor
+LoadCredential=sync.json:/etc/private-monitor/sync.json
+LoadCredential=sessions.json:/etc/private-monitor/sessions.json
+ExecStart=/usr/bin/python3 -EB /opt/private-monitor/monitor.py
+Restart=on-failure
+RestartSec=90
+UMask=0077
+CPUQuota=10%
+CPUWeight=10
+Nice=15
+IOWeight=10
+IOSchedulingClass=idle
+MemoryHigh=48M
+MemoryMax=72M
+MemorySwapMax=0
+TasksMax=12
+LimitCORE=0
+LimitNOFILE=128
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectClock=yes
+PrivateDevices=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

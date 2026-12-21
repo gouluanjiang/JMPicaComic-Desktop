@@ -201,6 +201,16 @@ impl SourceSession {
         (self.source == Source::Pica).then(|| self.credential.clone())
     }
 
+    /// An isolated metadata-only worker never resolves or downloads covers.
+    /// Drop its descriptors after each page. Interactive sessions retain theirs.
+    pub fn discard_cover_metadata(&self) -> SourceResult<()> {
+        *self
+            .covers
+            .lock()
+            .map_err(|_| error("SOURCE_SESSION_FAILED"))? = CoverCache::default();
+        Ok(())
+    }
+
     fn remember_covers(
         &self,
         works: impl IntoIterator<Item = (String, Option<String>)>,

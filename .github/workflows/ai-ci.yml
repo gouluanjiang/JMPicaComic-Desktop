@@ -48,6 +48,13 @@ jobs:
         run: rustup toolchain install 1.98.1 --profile minimal --component clippy
       - name: Workspace tests
         run: cargo +1.98.1 test --workspace --locked
+      - name: Private monitor offline fixtures and memory bounds
+        run: |
+          python3 -EB private-monitor/test_replica.py -v
+          python3 -EB private-monitor/capacity.py
+          cargo +1.98.1 test --locked -p workbench-accounts --lib private_ci_one_large_query_memory -- --ignored --nocapture --test-threads=1
+          cargo +1.98.1 test --locked -p workbench-accounts --lib private_ci_real_client_to_sqlite_fixture -- --ignored --nocapture --test-threads=1
+          systemd-analyze verify --man=no private-monitor/workbenchjobs.slice private-monitor/private-monitor.service
       - name: Isolated synthetic short-write and ENOSPC recovery
         run: |
           cargo +1.98.1 test --locked -p workbench-downloads --lib --no-run --message-format=json > /tmp/synthetic-download-test-build.jsonl

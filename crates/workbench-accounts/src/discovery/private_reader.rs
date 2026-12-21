@@ -107,6 +107,7 @@ impl Reader {
             .author(session, query, request.page)
             .await
             .ok()?;
+        session.discard_cover_metadata().ok()?;
         if !page.issues.is_empty() || page.items.iter().any(|work| work.source != source) {
             return None;
         }

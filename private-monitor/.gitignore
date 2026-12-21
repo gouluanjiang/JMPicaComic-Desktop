@@ -1,0 +1,8 @@
+*.json
+*.jsonl
+*.db*
+*.sqlite*
+*.env
+private-monitor-page
+__pycache__/
+*.pyc
