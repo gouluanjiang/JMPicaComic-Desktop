@@ -175,6 +175,30 @@ jobs:
         run: bash scripts/test-commit-monitor-state.sh "$PWD/monitor-state"
       - name: Production gate remains closed
         run: test "$(jq -r '.production_enabled' monitor-config.json)" = false
+      - name: Prepare optional Linux validation files away from the small host
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/private-monitor-') }}
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: |
+          out="$RUNNER_TEMP/monitor-validation"
+          mkdir -p "$out"
+          cargo +1.98.1 build --locked --release --target-dir "$RUNNER_TEMP/monitor-target" -p workbench-accounts --bin private-monitor-page
+          install -m 0755 "$RUNNER_TEMP/monitor-target/release/private-monitor-page" "$out/"
+          install -m 0644 private-monitor/{monitor.py,replica.py,workbenchjobs.slice,private-monitor.service} "$out/"
+          cd "$out"
+          ldd private-monitor-page
+          if ./private-monitor-page /dev/null; then exit 1; fi
+          sha256sum private-monitor-page monitor.py replica.py workbenchjobs.slice private-monitor.service > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          tar -czf "$RUNNER_TEMP/private-monitor-linux-x64.tar.gz" private-monitor-page monitor.py replica.py workbenchjobs.slice private-monitor.service SHA256SUMS
+      - name: Save the secret-free private monitor validation bundle
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/private-monitor-') }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: private-monitor-linux-x64-dev-${{ github.sha }}
+          path: ${{ runner.temp }}/private-monitor-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 7
 
   windows-local-executor:
     # The separate Ubuntu 26 dispatch reuses the already checked Windows target.

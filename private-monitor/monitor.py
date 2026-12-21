@@ -27,6 +27,8 @@ def validate(config):
     require(config["bind"] != config["client"] and 1024 <= config["port"] <= 65535)
     require(identifier(config["accountKey"]) and identifier(config["token"]))
     require(0 <= config["dailyHour"] <= 23)
+    if "stopAt" in config:
+        require(type(config["stopAt"]) is int and config["stopAt"] > 0)
     require(config["barkHost"] in ("127.0.0.1", config["bind"]))
     require(1 <= config["barkPort"] <= 65535 and bool(config["barkKey"]))
 
@@ -60,9 +62,18 @@ class Endpoint(BaseHTTPRequestHandler):
 
 
 class Server(HTTPServer):
+    deadline = None
+    directory = None
+
+    def service_actions(self):
+        if self.deadline is not None and time.time() >= self.deadline:
+            raise SystemExit(0)
+
     def verify_request(self, request, client_address):
         request.settimeout(8)
-        return client_address[0] == self.client_ip
+        self.service_actions()
+        return (client_address[0] == self.client_ip
+                and (self.directory is None or healthy(self.directory)))
 
     def handle_error(self, request, client_address):
         pass
@@ -96,6 +107,7 @@ class Reader:
             process.stdout.close()
 
     def __call__(self, policy, query, page):
+        require("CI" not in os.environ and "GITHUB_ACTIONS" not in os.environ)
         time.sleep(max(0, self.last + 2 - time.monotonic()))
         if not healthy(self.directory):
             raise Interrupted
@@ -162,6 +174,11 @@ def worker(config, path, sessions):
                 scan(db, job, reader, lambda: healthy(path.parent))
             except Interrupted:
                 reader.close()
+                # A long query under repeated pressure must not starve shorter jobs.
+                with db:
+                    db.execute("""UPDATE jobs SET due=? WHERE source=? AND author=?
+                                AND query=? AND epoch=?""", (int(time.time()) + 300,
+                               job["source"], job["author"], job["query"], job["epoch"]))
                 time.sleep(30)
             except Exception:
                 reader.close()
@@ -178,8 +195,13 @@ def main():
     credentials = Path(os.environ["CREDENTIALS_DIRECTORY"])
     config = json.loads((credentials / "sync.json").read_bytes())
     validate(config)
+    deadline = config.get("stopAt")
+    if deadline is not None and time.time() >= deadline:
+        return
     path = Path(os.environ["STATE_DIRECTORY"]) / "replica.db"
     with Server((config["bind"], config["port"]), Endpoint) as server:
+        server.deadline = deadline
+        server.directory = path.parent
         server.client_ip = config["client"]
         server.authorization = ("Bearer " + config["token"]).encode()
         server.db = connect(path)

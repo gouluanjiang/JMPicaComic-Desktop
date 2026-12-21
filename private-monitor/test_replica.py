@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 import monitor
 from replica import (DAY, Interrupted, connect, daily, defer, dispatch, get, next_job,
@@ -173,6 +174,18 @@ class Cases(unittest.TestCase):
         self.assertEqual(rest["batch"], first["batch"])
         self.assertEqual(rest["next"], first["until"])
         self.assertEqual(len(rest["events"]), 25)
+
+    def test_pressure_and_expiry_fail_closed(self):
+        with monitor.Server(("127.0.0.1", 0), monitor.Endpoint) as server:
+            server.deadline = 1
+            with self.assertRaises(SystemExit) as stopped:
+                server.service_actions()
+            self.assertEqual(stopped.exception.code, 0)
+        with patch.object(Path, "read_text", return_value="MemAvailable: 160000 kB"):
+            self.assertFalse(monitor.healthy(self.path.parent))
+        with patch.dict(monitor.os.environ, {"CI":"true"}):
+            with self.assertRaises(ValueError):
+                monitor.Reader(PAIR, self.path, self.path.parent)(policy(), "Artist", 1)
 
     def test_private_host_and_authenticated_loopback_protocol(self):
         self.assertFalse(monitor.private("0.0.0.0"))
