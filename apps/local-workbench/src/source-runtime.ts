@@ -1,3 +1,7 @@
+import {
+  discoveryRecordLimit,
+  followedAuthorLimit,
+} from "./completion-types.ts";
 import { invokeDesktop, isDesktopRuntime } from "./runtime.ts";
 import type {
   AccountSummary,
@@ -633,6 +637,7 @@ function validateFollowing(
     !integer(value.revision) ||
     !Array.isArray(value.works) ||
     !Array.isArray(value.authors) ||
+    value.authors.length > followedAuthorLimit ||
     !value.authors.every((name) => text(name, 2000) && name.trim())
   )
     invalid();
@@ -780,7 +785,7 @@ export function createSourceAdapter(
       scoped(value, scope);
       if (
         !Array.isArray(value.items) ||
-        value.items.length > 500000 ||
+        value.items.length > discoveryRecordLimit ||
         !nullableInteger(value.checkedAt) ||
         !integer(value.discoveryRevision) ||
         (value.historyComplete !== undefined &&

@@ -7,7 +7,11 @@ import {
   unfinishedRangeMessage,
   authorCatalogAt,
 } from "../src/completion-runtime.ts";
-import { discoveryRecordLimit } from "../src/completion-types.ts";
+import {
+  discoveryAuthorLimit,
+  discoveryRecordLimit,
+  followedAuthorLimit,
+} from "../src/completion-types.ts";
 import { createAuthorSearchAdapter } from "../src/author-search.ts";
 import {
   readCompleteSearch,
@@ -67,6 +71,37 @@ const changeSummary = (overrides = {}) => ({
   ...overrides,
 });
 
+test("expanded author lists survive the IPC boundary, including disjoint source accounts", () => {
+  assert.equal(followedAuthorLimit, 10000);
+  assert.equal(discoveryRecordLimit, 2000000);
+  const followedAuthors = Array.from(
+    { length: discoveryAuthorLimit },
+    (_, i) => "writer-" + i,
+  );
+  const n = followedAuthors.length;
+  const summary = changeSummary({
+    authorCount: n,
+    totalScopes: 2 * n,
+    attemptedScopes: 2 * n,
+    completeScopes: 2 * n,
+  });
+  const data = { ...empty(), followedAuthors, lastSuccessfulCheck: summary };
+  const result = validateDiscoverySnapshot(data, scopes);
+  assert.equal(result.followedAuthors.length, 20000);
+  assert.equal(result.lastSuccessfulCheck.authorCount, n);
+  assert.throws(() =>
+    validateDiscoverySnapshot(
+      { ...data, followedAuthors: [...followedAuthors, "overflow"] },
+      scopes,
+    ),
+  );
+  assert.throws(() =>
+    validateDiscoverySnapshot(
+      { ...data, lastSuccessfulCheck: { ...summary, authorCount: n + 1 } },
+      scopes,
+    ),
+  );
+});
 test("discovery summaries preserve legacy history and explicit first-discovery identities through a cold read", () => {
   const record = {
     work: work("JM", 1),

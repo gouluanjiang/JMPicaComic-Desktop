@@ -8,7 +8,10 @@ import type {
 export type ScanPhase =
   "checking" | "complete" | "partial" | "cancelled" | "error";
 export type DiscoveryMode = "incremental" | "full";
-export const discoveryRecordLimit = 500000;
+// Match workbench-storage. Two source accounts may have disjoint lists.
+export const followedAuthorLimit = 10_000;
+export const discoveryAuthorLimit = 2 * followedAuthorLimit;
+export const discoveryRecordLimit = 2_000_000;
 export interface DiscoveryBaseline {
   queryVersion: number;
   headIds: string[];

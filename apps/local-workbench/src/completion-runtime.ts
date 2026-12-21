@@ -15,7 +15,10 @@ import type {
   DiscoverySnapshot,
   RecentCheckRun,
 } from "./completion-types.ts";
-import { discoveryRecordLimit } from "./completion-types.ts";
+import {
+  discoveryAuthorLimit,
+  discoveryRecordLimit,
+} from "./completion-types.ts";
 import { authorQueryMessage } from "./author-query.ts";
 
 const invalid = (): never => {
@@ -73,7 +76,7 @@ function checkSummaryValue(v: unknown): DiscoveryCheckSummary {
   };
   if (
     !summary.authorCount ||
-    summary.authorCount > 2000 ||
+    summary.authorCount > discoveryAuthorLimit ||
     summary.totalScopes < summary.authorCount ||
     summary.totalScopes > 2 * summary.authorCount ||
     summary.completeScopes > summary.attemptedScopes ||
@@ -169,7 +172,7 @@ export function validateDiscoverySnapshot(
       if (typeof q.authorVerified !== "boolean") return invalid();
       return {
         work: validateSourceWork(q.work),
-        matchedAuthors: array(q.matchedAuthors, str, 1000),
+        matchedAuthors: array(q.matchedAuthors, str, discoveryAuthorLimit),
         authorVerified: q.authorVerified,
         observedAt: integer(q.observedAt),
         scanId: str(q.scanId, 128),
@@ -213,7 +216,7 @@ export function validateDiscoveryProgress(
   const authorPolicies = array(
     r.authorPolicies ?? [],
     (value) => validateAuthorQueryPolicy(value),
-    4000,
+    2 * discoveryAuthorLimit,
   );
   if (
     new Set(
@@ -244,7 +247,9 @@ export function validateDiscoveryProgress(
       : { policyRevision: integer(r.policyRevision) }),
     ...(r.followedAuthors === undefined
       ? {}
-      : { followedAuthors: array(r.followedAuthors, str, 2000) }),
+      : {
+          followedAuthors: array(r.followedAuthors, str, discoveryAuthorLimit),
+        }),
     run: nullable(r.run, runValue),
     lastCheck: r.lastCheck == null ? null : checkSummaryValue(r.lastCheck),
     ...(r.lastSuccessfulCheck === undefined ? {} : { lastSuccessfulCheck }),
@@ -359,7 +364,7 @@ export function validateDiscoveryProgress(
               : q.pagesComplete,
         };
       },
-      4000,
+      2 * discoveryAuthorLimit,
     ),
   };
 }
@@ -451,7 +456,7 @@ export function createCompletionAdapter(
       const result = object(
         await call("discovery_start", {
           scopes: scopesValue(scopes),
-          authors: array(authors, str, 1000),
+          authors: array(authors, str, discoveryAuthorLimit),
           mode: discoveryMode(mode),
         }),
       );
@@ -463,7 +468,7 @@ export function createCompletionAdapter(
       const result = object(
         await call("discovery_start_unfinished", {
           scopes: scopesValue(scopes),
-          authors: array(authors, str, 1000),
+          authors: array(authors, str, discoveryAuthorLimit),
         }),
       );
       const snapshot = validateDiscoverySnapshot(result.snapshot, scopes);

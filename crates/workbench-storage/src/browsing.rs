@@ -3,8 +3,8 @@ use crate::{model::ValidatedDocument, Document, Result, StoreError, WorkbenchSto
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-pub const MAX_BROWSING_IDS: usize = 500_000;
-const MAX_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_BROWSING_IDS: usize = crate::MAX_DISCOVERY_RAW_RECORDS;
+const MAX_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]

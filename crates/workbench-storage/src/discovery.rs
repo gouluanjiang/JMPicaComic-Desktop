@@ -8,14 +8,16 @@ use std::collections::HashSet;
 
 pub(crate) const DISCOVERY_FILE: &str = "discovery.json";
 pub const MAX_DISCOVERY_BYTES: usize = 128 * 1024 * 1024;
-/// Active author results have a separate limit from retained raw query history.
+/// Individual source traversals keep their original budget. A catalog may
+/// combine many such ranges; the two limits must not grow together.
+pub const MAX_CONFIRMED_CATALOG_RECORDS: usize = 500_000;
 pub const MAX_DISCOVERY_RECORDS: usize = 100_000;
-pub const MAX_DISCOVERY_RAW_RECORDS: usize = 500_000;
-pub const MAX_DISCOVERY_RAW_BYTES: usize = 512 * 1024 * 1024;
+pub const MAX_DISCOVERY_RAW_RECORDS: usize = 2_000_000;
+pub const MAX_DISCOVERY_RAW_BYTES: usize = 1536 * 1024 * 1024;
 pub const MAX_DISCOVERY_HEAD_IDS: usize = 20;
 pub const MAX_DISCOVERY_ISSUE_SAMPLES: usize = 20;
 pub const MAX_DISCOVERY_PAGES: u64 = 1000;
-pub const MAX_DISCOVERY_AUTHORS: usize = 2000;
+pub const MAX_DISCOVERY_AUTHORS: usize = 2 * crate::MAX_FOLLOWED_AUTHORS_PER_ACCOUNT;
 pub(crate) const MAX_DISCOVERY_ACCOUNTS: usize = 20;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

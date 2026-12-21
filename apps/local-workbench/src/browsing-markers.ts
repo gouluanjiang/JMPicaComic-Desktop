@@ -1,5 +1,6 @@
 /** Identity-only browse baselines; publication time, scan additions and unread are separate. */
-export const MAX_BROWSING_IDS = 500_000;
+import { discoveryRecordLimit } from "./completion-types.ts";
+export const MAX_BROWSING_IDS = discoveryRecordLimit;
 export type BrowsingSurface = "recent" | "authors";
 export interface BrowsingBaseline {
   knownIds: string[];

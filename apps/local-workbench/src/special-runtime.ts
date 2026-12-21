@@ -1,3 +1,4 @@
+import { discoveryAuthorLimit } from "./completion-types.ts";
 import type { SourceScope, SourceWork } from "./source-types.ts";
 import { validateSourceWork } from "./source-runtime.ts";
 
@@ -67,7 +68,7 @@ export function validateSpecialSnapshot(
   if (
     JSON.stringify(result.scopes) !== JSON.stringify(scopes) ||
     !Array.isArray(result.authors) ||
-    result.authors.length > 2000 ||
+    result.authors.length > discoveryAuthorLimit ||
     !Array.isArray(result.updates) ||
     result.updates.length > 100000
   )

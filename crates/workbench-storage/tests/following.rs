@@ -260,6 +260,29 @@ fn invalid_scopes_and_members_preserve_the_last_valid_document() {
 }
 
 #[test]
+fn expanding_a_legacy_list_preserves_both_sources_and_rejects_overflow() {
+    let directory = TempDir::new().unwrap();
+    let store = WorkbenchStore::open(directory.path()).unwrap();
+    let mut old = following();
+    old.accounts.push(scope(Source::Pica, 2));
+    let first = store.write_following(0, old.clone()).unwrap();
+    let mut expanded = first.value;
+    for row in &mut expanded.accounts {
+        row.authors
+            .extend((1..10_000).map(|n| format!("Synthetic-{n}")));
+    }
+    let saved = store.write_following(first.revision, expanded).unwrap();
+    let mut overflow = saved.value.clone();
+    overflow.accounts[0].authors.push("over limit".into());
+    assert!(store.write_following(saved.revision, overflow).is_err());
+    assert_eq!(store.read_following().unwrap(), saved);
+    assert_eq!(
+        saved.value.accounts[1].authors[0],
+        old.accounts[1].authors[0]
+    );
+}
+
+#[test]
 fn legal_maximum_unicode_document_roundtrips_without_truncation() {
     let directory = TempDir::new().unwrap();
     let store = WorkbenchStore::open(directory.path()).unwrap();
@@ -273,7 +296,7 @@ fn legal_maximum_unicode_document_roundtrips_without_truncation() {
             })
             .collect();
         account.authors = (0..MAX_FOLLOWED_AUTHORS_PER_ACCOUNT)
-            .map(|author| format!("{author:03}{}", "😀".repeat(197)))
+            .map(|author| format!("{author:04}{}", "😀".repeat(196)))
             .collect();
         value.accounts.push(account);
     }

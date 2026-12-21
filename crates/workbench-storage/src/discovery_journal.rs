@@ -564,11 +564,15 @@ impl WorkbenchStore {
                 document.value.migrate()?;
                 document.value.validate().map_err(|_| corrupt())?;
                 let index = RawIndex::from_document(&document.value)?;
-                read_cache.checkpoint = Some((
-                    checkpoint.sha256.clone(),
-                    Arc::new(document.clone()),
-                    index.clone(),
-                ));
+                // Do not keep a second complete decoded catalog for large libraries.
+                // This is only a cache choice; validation above remains mandatory.
+                read_cache.checkpoint = (checkpoint.bytes <= 96 * 1024 * 1024).then(|| {
+                    (
+                        checkpoint.sha256.clone(),
+                        Arc::new(document.clone()),
+                        index.clone(),
+                    )
+                });
                 index
             };
             if document.revision != checkpoint.revision {

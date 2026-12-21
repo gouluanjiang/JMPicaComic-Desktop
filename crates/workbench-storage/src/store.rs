@@ -27,7 +27,7 @@ const MAX_DOWNLOADS_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PREFERENCES_BYTES: usize = 12 * 1024 * 1024;
 const MAX_BOOKLISTS_BYTES: usize = 5 * 1024 * 1024;
 // Covers all permitted scopes and maximum-length UTF-8 names without truncation.
-pub(crate) const MAX_FOLLOWING_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_FOLLOWING_BYTES: usize = 192 * 1024 * 1024;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 // The bounded OS wait is for other processes. In-process handles queue on one
 // root gate first, so a large catalog read cannot make our own history read BUSY.

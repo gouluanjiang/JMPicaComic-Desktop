@@ -2124,7 +2124,7 @@ impl<B: SourceBackend, V: Vault + 'static> AccountService<B, V> {
                         .map(|account| account.records.len())
                         .sum();
                     if current_records.saturating_add(added) > MAX_DISCOVERY_RAW_RECORDS
-                        || confirmed_count > MAX_DISCOVERY_RECORDS
+                        || confirmed_count > workbench_storage::MAX_CONFIRMED_CATALOG_RECORDS
                     {
                         let range = &mut document.value.accounts[index].authors[range_index];
                         range.state = DiscoveryRangeState::Partial;
