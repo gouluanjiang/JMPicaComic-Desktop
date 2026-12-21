@@ -2028,6 +2028,7 @@ dependencies = [
  "cloud-monitor",
  "image",
  "rand",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",

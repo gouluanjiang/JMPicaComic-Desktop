@@ -25,6 +25,9 @@ use workbench_storage::{
     MAX_DISCOVERY_PAGES, MAX_DISCOVERY_RAW_RECORDS, MAX_DISCOVERY_RECORDS, MAX_SAFE_INTEGER,
 };
 
+pub(crate) mod private_reader;
+mod private_sync;
+
 const DISCOVERY_QUERY_VERSION: u32 = 1;
 
 /// Eligibility for an automatic author-keyword catalog read, not an author identity
@@ -362,6 +365,8 @@ impl DiscoveryContext {
 
 #[derive(Default)]
 pub(crate) struct DiscoveryControl {
+    private_started: std::sync::atomic::AtomicBool,
+    private_dirty: tokio::sync::Notify,
     memory: Mutex<DiscoveryMemory>,
 }
 
@@ -633,6 +638,7 @@ fn project_author_query_guards(context: &DiscoveryContext, snapshot: &mut Discov
 
 impl DiscoveryControl {
     pub(crate) fn following_changed(&self, revision: u64) {
+        self.private_dirty.notify_one();
         if let Ok(mut memory) = self.memory.lock() {
             if memory
                 .context

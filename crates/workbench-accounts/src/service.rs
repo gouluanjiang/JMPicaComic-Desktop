@@ -1495,7 +1495,7 @@ fn storage_source(source: Source) -> workbench_storage::Source {
     }
 }
 
-fn account_key(source: Source, account_id: &str) -> String {
+pub(crate) fn account_key(source: Source, account_id: &str) -> String {
     let mut digest = Sha256::new();
     digest.update(match source {
         Source::Jm => b"JM\0".as_slice(),

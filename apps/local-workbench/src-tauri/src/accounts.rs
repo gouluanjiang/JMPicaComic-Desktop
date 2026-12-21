@@ -121,6 +121,17 @@ pub(super) async fn source_accounts<R: Runtime>(
     let service = service(Arc::clone(accounts.inner())).await?;
     let result = service.accounts(refresh.unwrap_or(false)).await;
     service.special_cold_start();
+    service.private_cold_start(move |scope, revision| {
+        let _ = window.emit_to(
+            "main",
+            "author-catalog-changed",
+            AuthorCatalogChanged {
+                source: scope.source,
+                session_id: scope.session_id,
+                revision,
+            },
+        );
+    });
     Ok(result)
 }
 
