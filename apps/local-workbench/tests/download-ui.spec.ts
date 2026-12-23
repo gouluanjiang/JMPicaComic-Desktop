@@ -731,6 +731,10 @@ test("queue categories are exclusive and successful rows are compact with newest
 }, testInfo) => {
   const queue = categorizedQueue();
   await install(page, { initialTasks: queue.tasks });
+  // The shell knows the queue totals before the user visits the tab, but
+  // keeps the individual task cards out of the startup DOM.
+  await expectQueueCounts(page, 5, 4, 2);
+  await expect(taskRows(page)).toHaveCount(0);
   await page.getByTestId("nav-queue").click();
   await expectQueueCounts(page, 5, 4, 2);
   await expect(page.getByTestId("download-filter-active")).toHaveAttribute(
@@ -805,6 +809,12 @@ test("queue categories are exclusive and successful rows are compact with newest
       .getByText(expandedTask.destinationDisplay, { exact: true }),
   ).toBeVisible();
   await captureQueue(page, testInfo, "queue-downloaded-expanded");
+  await page.getByTestId("nav-settings").click();
+  await expect(page.getByTestId("native-downloads")).toBeHidden();
+  await page.getByTestId("nav-queue").click();
+  await expect(
+    page.getByTestId("download-details-" + expandedTask.id),
+  ).toHaveAttribute("open", "");
   expect(await calls(page, "jm_download_confirm")).toEqual([]);
   expect(await calls(page, "jm_download_control")).toEqual([]);
 });

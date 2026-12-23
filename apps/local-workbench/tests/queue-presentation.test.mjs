@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DownloadController,
+  createDownloadQueueView,
   filterDownloadTasks,
   downloadQueueFilters,
   downloadQueueSummary,
@@ -74,6 +75,54 @@ test("every valid task belongs to exactly one category including full-image pend
     attention: 4,
     downloaded: 1,
   });
+});
+
+test("queue search shares category counts and lazily indexes only the current snapshot", () => {
+  let titles = 0,
+    timestamps = 0;
+  const rows = [
+    task(1, "queued"),
+    task(2, "downloaded"),
+    task(3, "downloaded", { localFiles: "unavailable" }),
+    task(4, "abandoned"),
+    task(5, "downloaded"),
+    task(6, "paused", { source: "Pica" }),
+  ].map((row) => ({
+    ...row,
+    get title() {
+      titles++;
+      return row.title;
+    },
+    get updatedAt() {
+      timestamps++;
+      return row.updatedAt;
+    },
+  }));
+  const view = createDownloadQueueView(rows);
+  assert.deepEqual(view("active").counts, {
+    active: 2,
+    error: 2,
+    downloaded: 2,
+  });
+  assert.equal(titles, 0);
+  const errors = view("error", " ＳＹＮ ", "JM");
+  assert.deepEqual(errors.counts, { active: 1, error: 2, downloaded: 2 });
+  assert.deepEqual(errors.tasks, [rows[2], rows[3]]);
+  assert.equal(titles, 5);
+  assert.equal(timestamps, 0);
+  assert.deepEqual(view("downloaded", "synT", "JM").tasks, [rows[4], rows[1]]);
+  assert.equal(titles, 5);
+  assert.deepEqual(view("active", "哔咔").tasks, [rows[5]]);
+  assert.equal(titles, 6);
+  const refreshed = createDownloadQueueView([
+    task(1, "error", { title: "新标题" }),
+  ]);
+  assert.deepEqual(refreshed("active", "syn").counts, {
+    active: 0,
+    error: 0,
+    downloaded: 0,
+  });
+  assert.equal(refreshed("error", "新").tasks.length, 1);
 });
 
 test("success ordering uses completion time with stable ties and presence checks do not rewrite the input", () => {

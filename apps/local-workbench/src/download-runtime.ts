@@ -597,15 +597,26 @@ export const downloadNeedsAttention = (task: DownloadTask) =>
 export const downloadQueueFilters = ["active", "error", "downloaded"] as const;
 export type DownloadQueueFilter = (typeof downloadQueueFilters)[number];
 export function downloadQueueSummary(tasks: DownloadTask[]) {
-  return {
-    processing: tasks.filter((task) =>
-      ["downloading", "verifying", "saving"].includes(task.phase),
-    ).length,
-    waiting: tasks.filter((task) => task.phase === "queued").length,
-    paused: tasks.filter((task) => task.phase === "paused").length,
-    attention: tasks.filter(downloadNeedsAttention).length,
-    downloaded: tasks.filter(isDownloadPresent).length,
+  const summary = {
+    processing: 0,
+    waiting: 0,
+    paused: 0,
+    attention: 0,
+    downloaded: 0,
   };
+  for (const task of tasks) {
+    if (isDownloadPresent(task)) summary.downloaded++;
+    else if (downloadNeedsAttention(task)) summary.attention++;
+    else if (task.phase === "queued") summary.waiting++;
+    else if (task.phase === "paused") summary.paused++;
+    else if (
+      task.phase === "downloading" ||
+      task.phase === "verifying" ||
+      task.phase === "saving"
+    )
+      summary.processing++;
+  }
+  return summary;
 }
 export function downloadCompletedAt(task: DownloadTask): string | null {
   // Downloaded.updatedAt is written only after registration succeeds. File
@@ -672,35 +683,63 @@ export function parseDownloadInputs(input: string): string[] {
     throw new DownloadError("DOWNLOAD_BATCH_INPUT_INVALID");
   return inputs;
 }
-export const filterDownloadTasks = (
+const queueSearchText = (value: string) =>
+  value.normalize("NFKC").toLocaleLowerCase();
+
+/** Search text is computed on demand, at most once per task in this immutable
+ * snapshot. Only the displayed completion list needs sorting. */
+export function createDownloadQueueView(tasks: readonly DownloadTask[]) {
+  const labels: string[] = [];
+  return (
+    filter: string,
+    query = "",
+    source: DownloadSource | "all" = "all",
+  ) => {
+    const term = queueSearchText(query.trim());
+    const counts = { active: 0, error: 0, downloaded: 0 };
+    const visible: DownloadTask[] = [];
+    for (let i = 0; i < tasks.length; i++) {
+      const task = tasks[i];
+      if (source !== "all" && task.source !== source) continue;
+      if (term) {
+        const label = (labels[i] ??= queueSearchText(
+          [
+            task.title,
+            task.workId,
+            task.source === "Pica" ? "Pica 哔咔" : "JM",
+          ].join(" "),
+        ));
+        if (!label.includes(term)) continue;
+      }
+      const category = isDownloadPresent(task)
+        ? "downloaded"
+        : downloadNeedsAttention(task)
+          ? "error"
+          : "active";
+      counts[category]++;
+      if (
+        filter === category ||
+        filter === "all" ||
+        (filter === "history" && task.phase === "downloaded")
+      )
+        visible.push(task);
+    }
+    if (filter === "downloaded")
+      visible.sort(
+        (left, right) =>
+          right.updatedAt - left.updatedAt || left.id.localeCompare(right.id),
+      );
+    return { tasks: visible, counts };
+  };
+}
+export function filterDownloadTasks(
   tasks: DownloadTask[],
   filter: string,
   query = "",
   source: DownloadSource | "all" = "all",
-) =>
-  tasks
-    .filter(
-      (task) =>
-        (source === "all" || task.source === source) &&
-        [task.title, task.workId, sourceLabelForSearch(task.source)]
-          .join(" ")
-          .normalize("NFKC")
-          .toLocaleLowerCase()
-          .includes(query.trim().normalize("NFKC").toLocaleLowerCase()) &&
-        (filter === "all" ||
-          (filter === "history" && task.phase === "downloaded") ||
-          (filter === "downloaded" && isDownloadPresent(task)) ||
-          (filter === "error" && downloadNeedsAttention(task)) ||
-          (filter === "active" &&
-            !["error", "downloaded", "abandoned"].includes(task.phase))),
-    )
-    .sort((left, right) =>
-      filter === "downloaded"
-        ? right.updatedAt - left.updatedAt || left.id.localeCompare(right.id)
-        : 0,
-    );
-const sourceLabelForSearch = (source: DownloadSource) =>
-  source === "Pica" ? "Pica 哔咔" : "JM";
+) {
+  return createDownloadQueueView(tasks)(filter, query, source).tasks;
+}
 const activeTask = (task: DownloadTask) =>
   ["queued", "downloading", "verifying", "saving"].includes(task.phase) ||
   (["paused", "error"].includes(task.phase) &&

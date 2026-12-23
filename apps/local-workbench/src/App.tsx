@@ -119,8 +119,6 @@ import {
   NativeDownloads,
   DownloadSettingsPanel,
   useDownloads,
-  downloadStatusText,
-  unfinishedDownloadCount,
 } from "./NativeDownloads.tsx";
 import type {
   DownloadContext,
@@ -257,7 +255,10 @@ function Dialog({
 }
 
 export default function App() {
-  useSyncExternalStore(subscribeContentFilter, getContentFilterRevision);
+  const contentRevision = useSyncExternalStore(
+    subscribeContentFilter,
+    getContentFilterRevision,
+  );
   const updates = useUpdates(persistence.native);
   const [section, setSection] = useState<UiSection>(() =>
     persistence.native ? readSection() : "comic",
@@ -341,6 +342,7 @@ export default function App() {
     downloadAdapter,
     persistence.native,
     downloadContexts,
+    contentRevision,
     () => setDownloadLibraryRefresh(true),
     (attention) => showDownloadNotice(attention.message),
   );
@@ -2422,9 +2424,7 @@ export default function App() {
         accounts={accounts}
         specialUnread={special.unread}
         unfinished={
-          persistence.native
-            ? unfinishedDownloadCount(downloads.snapshot.tasks)
-            : unfinished
+          persistence.native ? downloads.queue.unfinished : unfinished
         }
         onNavigate={navigateUi}
         onToggle={sidebar.toggle}
@@ -2809,7 +2809,7 @@ export default function App() {
           <span>
             <span className="statusbar-dot" />
             {persistence.native
-              ? downloadStatusText(downloads)
+              ? downloads.statusText
               : state.paused
                 ? "模拟队列已暂停"
                 : activeTask
