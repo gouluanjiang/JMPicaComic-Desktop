@@ -768,32 +768,83 @@ export interface DownloadState {
   submissionIssues: DownloadSubmissionFailure[];
   metadataProblems: DownloadMetadataProblem[];
 }
-export function downloadActionState(
-  state: Pick<DownloadState, "snapshot" | "submittingKeys">,
-  source: DownloadSource,
-  workId: string,
-  rootId?: string | null,
-): { label: string; disabled: boolean } {
-  if (state.submittingKeys.includes(downloadSubmissionKey(source, workId)))
-    return { label: "正在加入…", disabled: true };
-  const tasks = state.snapshot.tasks.filter(
-    (task) =>
-      task.source === source &&
-      task.workId === workId &&
-      (!rootId || !task.rootId || task.rootId === rootId),
+// The controller publishes immutable, validated tasks. File rechecks can
+// change localFiles without advancing the task or ledger revision.
+function sameQueueTask(a: DownloadTask, b: DownloadTask): boolean {
+  if (a === b) return true;
+  const keys = Object.keys(a) as (keyof DownloadTask)[];
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => {
+      const x = a[key],
+        y = b[key];
+      return (
+        Object.hasOwn(b, key) &&
+        (x === y ||
+          (Array.isArray(x) &&
+            Array.isArray(y) &&
+            x.length === y.length &&
+            x.every((entry, index) => entry === y[index])))
+      );
+    })
   );
-  const task =
-    tasks.find((item) => item.phase !== "downloaded") ??
-    tasks.find(isDownloadPresent);
-  if (!task) return { label: "下载到漫画库", disabled: false };
-  if (task.phase === "abandoned")
-    return { label: "请先清理已放弃记录", disabled: true };
-  if (task.phase === "error") return { label: "重试下载", disabled: false };
-  if (task.phase === "paused") return { label: "继续下载", disabled: false };
-  if (isDownloadPresent(task)) return { label: "已入库", disabled: true };
-  return {
-    label: task.phase === "queued" ? "已排队" : "下载中",
-    disabled: true,
+}
+
+/** Share equal rows for display only. The controller keeps the original
+ * snapshot, and file checks and revision-bound commands always run as usual. */
+export function createQueueSnapshotView() {
+  let raw: DownloadSnapshot | undefined,
+    view = emptyDownloads();
+  return (next: DownloadSnapshot): DownloadSnapshot => {
+    if (raw === next) return view;
+    raw = next;
+    const known = new Map(view.tasks.map((task) => [task.id, task]));
+    const rows = next.tasks.map((task) => {
+      const previous = known.get(task.id);
+      return previous && sameQueueTask(previous, task) ? previous : task;
+    });
+    const same =
+      rows.length === view.tasks.length &&
+      rows.every((task, index) => task === view.tasks[index]);
+    if (!same || next.revision !== view.revision)
+      view = { revision: next.revision, tasks: same ? view.tasks : rows };
+    return view;
+  };
+}
+
+/** Index the current root once for all source-card buttons. The first
+ * unfinished task wins over a present receipt, regardless of their order. */
+export function createDownloadFeedback(
+  state: Pick<DownloadState, "snapshot" | "submittingKeys">,
+  rootId?: string | null,
+) {
+  const submitting = new Set(state.submittingKeys);
+  const byWork = new Map<string, DownloadTask>();
+  for (const task of state.snapshot.tasks) {
+    if (rootId && task.rootId && task.rootId !== rootId) continue;
+    if (task.phase === "downloaded" && !isDownloadPresent(task)) continue;
+    const key = task.source + ":" + task.workId;
+    const prior = byWork.get(key);
+    if (!prior || (prior.phase === "downloaded" && task.phase !== "downloaded"))
+      byWork.set(key, task);
+  }
+  return ({ source, workId }: Pick<DownloadTask, "source" | "workId">) => {
+    if (
+      submitting.size &&
+      submitting.has(downloadSubmissionKey(source, workId))
+    )
+      return { label: "正在加入…", disabled: true };
+    const task = byWork.get(source + ":" + workId);
+    if (!task) return { label: "下载到漫画库", disabled: false };
+    if (task.phase === "abandoned")
+      return { label: "请先清理已放弃记录", disabled: true };
+    if (task.phase === "error") return { label: "重试下载", disabled: false };
+    if (task.phase === "paused") return { label: "继续下载", disabled: false };
+    if (isDownloadPresent(task)) return { label: "已入库", disabled: true };
+    return {
+      label: task.phase === "queued" ? "已排队" : "下载中",
+      disabled: true,
+    };
   };
 }
 /** Read polling is single-flight and never starts or resumes persisted work. */

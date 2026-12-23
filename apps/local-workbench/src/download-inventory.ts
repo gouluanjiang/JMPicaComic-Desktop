@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   emptyDownloadInventory,
   sameDownloadInventory,
@@ -32,15 +32,19 @@ export function useDownloadInventory(
     error: null,
   }));
   const epoch = useRef(0);
-  const completed = JSON.stringify(
-    downloads.tasks
-      .filter((task) => task.phase === "downloaded")
-      .map((task) => [
-        task.id,
-        task.revision,
-        task.localFiles,
-        task.libraryEntryId,
-      ]),
+  const completed = useMemo(
+    () =>
+      JSON.stringify(
+        downloads.tasks
+          .filter((task) => task.phase === "downloaded")
+          .map((task) => [
+            task.id,
+            task.revision,
+            task.localFiles,
+            task.libraryEntryId,
+          ]),
+      ),
+    [downloads.tasks],
   );
   const refresh = useCallback(async () => {
     if (!enabled) return;

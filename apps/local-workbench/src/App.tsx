@@ -8,7 +8,7 @@ import {
 } from "./content-filter.ts";
 import { AuthorSearchProvider } from "./AuthorLinks.tsx";
 import { DownloadFeedbackContext } from "./DownloadWorkButton.tsx";
-import { downloadActionState } from "./download-runtime.ts";
+import { createDownloadFeedback } from "./download-runtime.ts";
 import { downloadMetadataCode } from "./download-metadata-problems.ts";
 import { RankingPanel as RankingPage } from "./RankingPanel.tsx";
 import { ReaderAccessProvider, useReaderHost } from "./reader-access.tsx";
@@ -2970,12 +2970,10 @@ export default function App() {
   // `downloads` is a new object on every render; depend on its parts.
   const downloadTasks = downloads.snapshot;
   const submittingKeys = downloads.submittingKeys;
-  const cardDownloadFeedback = useCallback(
-    (work: { source: Source; workId: string }) =>
-      downloadActionState(
+  const cardDownloadFeedback = useMemo(
+    () =>
+      createDownloadFeedback(
         { snapshot: downloadTasks, submittingKeys },
-        work.source,
-        work.workId,
         libraryRootId,
       ),
     [downloadTasks, submittingKeys, libraryRootId],

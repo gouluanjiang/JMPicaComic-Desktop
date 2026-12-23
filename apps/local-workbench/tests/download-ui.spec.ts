@@ -1961,6 +1961,52 @@ test("a mixed-success favorite selection keeps only the failed work selected for
   );
 });
 
+test("long queues defer offscreen layout without losing the last row or stale file updates", async ({
+  page,
+}) => {
+  const tasks = Array.from({ length: 120 }, (_, index) =>
+    queueTask(index + 1, "downloaded", {
+      title:
+        "合成队列作品 " +
+        (index + 1) +
+        (index % 4 === 0 ? " 长标题".repeat(30) : ""),
+    }),
+  );
+  await install(page, { initialTasks: tasks });
+  await page.getByTestId("nav-queue").click();
+  await page.getByTestId("download-filter-downloaded").click();
+  const rows = taskRows(page);
+  await expect(rows).toHaveCount(tasks.length);
+  await expect(rows.nth(50)).toHaveCSS("content-visibility", "auto");
+  await expect(rows.last()).toHaveCSS("content-visibility", "visible");
+  for (const width of [1280, 760]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.locator("main.content").evaluate(async (element) => {
+      element.scrollTop = 0;
+      const frame = () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await frame();
+      await frame();
+      element.scrollTop = element.scrollHeight;
+      for (let i = 0; i < 6; i++) await frame();
+    });
+    await expect(rows.last()).toBeInViewport({ ratio: 0.99 });
+  }
+  // File probes can change presence without changing either revision.
+  await page.evaluate(() => {
+    window.downloadTest.queue.tasks[0].localFiles = "missing";
+  });
+  await page.getByTestId("download-read").click();
+  await expectQueueCounts(page, 0, 1, tasks.length - 1);
+  await expect(page.getByTestId("download-task-" + tasks[0].id)).toHaveCount(0);
+  await page.getByTestId("download-filter-error").click();
+  await expect(page.getByTestId("download-phase-" + tasks[0].id)).toHaveText(
+    "文件已移除",
+  );
+  await expect(page.getByTestId("download-open-" + tasks[0].id)).toHaveCount(0);
+  expect(await calls(page, "jm_download_control")).toEqual([]);
+});
+
 test("completed task browsing resumes at the same work after visiting another section", async ({
   page,
 }) => {

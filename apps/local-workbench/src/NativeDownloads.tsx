@@ -1,5 +1,13 @@
 import { AsmrDownloadQueue } from "./asmr/AsmrDownloads.tsx";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useLatestCallbacks } from "./dormant.ts";
 import type {
   DownloadAdapter,
@@ -23,6 +31,7 @@ import {
   downloadNeedsAttention,
   downloadTaskLabel,
   createDownloadQueueView,
+  createQueueSnapshotView,
   isDownloadPresent,
   getDownloadScope,
   canControlDownload,
@@ -131,9 +140,11 @@ export function useDownloads(
     );
     if (controller.getState().ready)
       tracker.observe(controller.getState().snapshot);
+    const present = createQueueSnapshotView();
     const unsubscribe = controller.subscribe((next) => {
       if (next.ready) aggregator.push(tracker.observe(next.snapshot));
-      setState(next);
+      const snapshot = present(next.snapshot);
+      setState({ ...next, snapshot });
     });
     void controller.read();
     return () => {
@@ -852,18 +863,19 @@ export function NativeDownloads({
           </p>
         )}
         {(active || visited) && (
-          <TaskList
-            {...taskActions}
-            tasks={tasks}
-            accounts={accounts}
-            setMaintenance={setMaintenance}
-            setHistorySelection={setHistorySelection}
-            busy={downloads.busy}
-            reading={downloads.reading}
-            ready={downloads.ready}
-            isSubmitting={isSubmitting}
-            controller={downloads.controller}
-          />
+          <QueueReading.Provider value={downloads.reading}>
+            <TaskList
+              {...taskActions}
+              tasks={tasks}
+              accounts={accounts}
+              setMaintenance={setMaintenance}
+              setHistorySelection={setHistorySelection}
+              busy={downloads.busy}
+              ready={downloads.ready}
+              isSubmitting={isSubmitting}
+              controller={downloads.controller}
+            />
+          </QueueReading.Provider>
         )}
         {downloads.ready && tasks.length === 0 && (
           <div className="empty-state" data-testid="download-empty">
@@ -902,7 +914,7 @@ type TaskListProps = Pick<
   | "onChooseLibrary"
   | "onReprepare"
 > &
-  Pick<DownloadsState, "busy" | "reading" | "ready" | "controller"> & {
+  Pick<DownloadsState, "busy" | "ready" | "controller"> & {
     tasks: DownloadTask[];
     isSubmitting(source: DownloadSource, value: string): boolean;
     setMaintenance(request: MaintenanceRequest): void;
@@ -911,306 +923,324 @@ type TaskListProps = Pick<
 
 const TaskList = memo(function TaskList({
   tasks,
+  isSubmitting,
+  ...props
+}: TaskListProps) {
+  return (
+    <div className="task-list">
+      {tasks.map((task) => (
+        <TaskCard
+          key={task.id}
+          {...props}
+          task={task}
+          submitting={isSubmitting(task.source, task.workId)}
+        />
+      ))}
+    </div>
+  );
+});
+
+// Polling toggles only the recheck buttons, not every card in the list.
+const QueueReading = createContext(false);
+function RecheckButton({
+  task,
+  busy,
+  controller,
+}: Pick<TaskListProps, "busy" | "controller"> & { task: DownloadTask }) {
+  const reading = useContext(QueueReading);
+  return (
+    <button
+      className="text-button"
+      data-testid={"download-recheck-" + task.id}
+      disabled={busy || reading}
+      onClick={() => void controller.read(true)}
+    >
+      {task.phase === "downloaded" ? "重新核对文件" : "刷新任务状态"}
+    </button>
+  );
+}
+
+const TaskCard = memo(function TaskCard({
+  task,
   accounts,
   onOpenDownloaded,
   onOpenAccounts,
   onChooseLibrary,
   onReprepare,
-  isSubmitting,
+  submitting,
   setMaintenance,
   setHistorySelection,
   ...downloads
-}: TaskListProps) {
+}: Omit<TaskListProps, "tasks" | "isSubmitting"> & {
+  task: DownloadTask;
+  submitting: boolean;
+}) {
   return (
-    <div className="task-list">
-      {tasks.map((task) => (
-        <article
-          className={
-            "task-card" +
-            (downloadNeedsAttention(task) ? " task-error" : "") +
-            (isDownloadPresent(task) ? " task-complete" : "")
-          }
-          key={task.id}
-          data-browse-key={task.id}
-          data-testid={"download-task-" + task.id}
-        >
-          <div className="download-task-icon">
-            <Icon
-              name={isDownloadPresent(task) ? "check" : "download"}
-              size={28}
-            />
+    <article
+      className={
+        "task-card" +
+        (downloadNeedsAttention(task) ? " task-error" : "") +
+        (isDownloadPresent(task) ? " task-complete" : "")
+      }
+      data-browse-key={task.id}
+      data-testid={"download-task-" + task.id}
+    >
+      <div className="download-task-icon">
+        <Icon name={isDownloadPresent(task) ? "check" : "download"} size={28} />
+      </div>
+      <div className="task-content">
+        <div className="task-title-row">
+          <div>
+            <h3>{task.title}</h3>
+            <span className="quiet">
+              {sourceLabel(task.source)} · {task.workId}
+            </span>
           </div>
-          <div className="task-content">
-            <div className="task-title-row">
-              <div>
-                <h3>{task.title}</h3>
-                <span className="quiet">
-                  {sourceLabel(task.source)} · {task.workId}
-                </span>
-              </div>
-              <span
-                className="status"
-                data-testid={"download-phase-" + task.id}
+          <span className="status" data-testid={"download-phase-" + task.id}>
+            {downloadTaskLabel(task)}
+          </span>
+        </div>
+        {isDownloadPresent(task) ? (
+          <>
+            <div className="task-bottom download-completion-meta">
+              <span>完成时间：{completionTime(task)}</span>
+              <button
+                className="text-button"
+                data-testid={"download-open-" + task.id}
+                onClick={() => onOpenDownloaded(task)}
               >
-                {downloadTaskLabel(task)}
-              </span>
+                查看电脑文件
+              </button>
             </div>
-            {isDownloadPresent(task) ? (
-              <>
-                <div className="task-bottom download-completion-meta">
-                  <span>完成时间：{completionTime(task)}</span>
-                  <button
-                    className="text-button"
-                    data-testid={"download-open-" + task.id}
-                    onClick={() => onOpenDownloaded(task)}
-                  >
-                    查看电脑文件
-                  </button>
-                </div>
-                <details
-                  className="download-completion-details"
-                  data-testid={"download-details-" + task.id}
+            <details
+              className="download-completion-details"
+              data-testid={"download-details-" + task.id}
+            >
+              <summary>查看详情</summary>
+              <p className="quiet">
+                {task.filesDone} / {task.filesTotal ?? "未知"} 张 ·{" "}
+                {task.bytesDone.toLocaleString()} 字节
+              </p>
+              <p className="download-destination quiet">
+                {task.destinationDisplay}
+              </p>
+              <p className="quiet">电脑文件已保存并登记到漫画库。</p>
+              {task.allowedActions.includes("cleanup") && (
+                <button
+                  className="text-button"
+                  data-testid={"download-cleanup-" + task.id}
+                  disabled={downloads.busy}
+                  onClick={() => setMaintenance({ task, action: "cleanup" })}
                 >
-                  <summary>查看详情</summary>
-                  <p className="quiet">
-                    {task.filesDone} / {task.filesTotal ?? "未知"} 张 ·{" "}
-                    {task.bytesDone.toLocaleString()} 字节
-                  </p>
-                  <p className="download-destination quiet">
-                    {task.destinationDisplay}
-                  </p>
-                  <p className="quiet">电脑文件已保存并登记到漫画库。</p>
-                  {task.allowedActions.includes("cleanup") && (
-                    <button
-                      className="text-button"
-                      data-testid={"download-cleanup-" + task.id}
-                      disabled={downloads.busy}
-                      onClick={() =>
-                        setMaintenance({ task, action: "cleanup" })
+                  清理临时文件
+                </button>
+              )}
+              <button
+                className="text-button"
+                data-testid={"download-history-remove-" + task.id}
+                disabled={downloads.busy}
+                onClick={() => setHistorySelection([task])}
+              >
+                移除历史记录
+              </button>
+            </details>
+          </>
+        ) : (
+          <>
+            <div
+              className={
+                "progress-track" + (task.phase === "error" ? " error" : "")
+              }
+              role="progressbar"
+              aria-label={
+                task.title +
+                (task.phase === "downloaded" ? " 历史完成进度" : " 下载图片")
+              }
+              aria-valuenow={
+                task.filesTotal === null ? undefined : task.filesDone
+              }
+              aria-valuemin={0}
+              aria-valuemax={task.filesTotal ?? undefined}
+            >
+              <span
+                style={{
+                  width: task.filesTotal
+                    ? `${(task.filesDone / task.filesTotal) * 100}%`
+                    : "0%",
+                }}
+              />
+            </div>
+            <div className="task-bottom">
+              <span>
+                {task.phase === "downloaded" && "历史完成："}
+                {task.filesDone} / {task.filesTotal ?? "未知"} 张 ·{" "}
+                {task.bytesDone.toLocaleString()} 字节
+              </span>
+              <div className="source-actions">
+                {task.allowedActions.map((action) => (
+                  <button
+                    key={action}
+                    className="text-button"
+                    disabled={
+                      downloads.busy ||
+                      submitting ||
+                      !canControlDownload(
+                        task,
+                        action,
+                        getDownloadScope(accounts, task.source),
+                      )
+                    }
+                    data-testid={`download-${action}-${task.id}`}
+                    onClick={() => {
+                      if (action === "abandon" || action === "cleanup") {
+                        setMaintenance({ task, action });
+                        return;
                       }
-                    >
-                      清理临时文件
-                    </button>
-                  )}
+                      if (action !== "pause") {
+                        onReprepare(task);
+                        return;
+                      }
+                      void downloads.controller.control(
+                        getDownloadScope(accounts, task.source),
+                        task,
+                        action,
+                      );
+                    }}
+                  >
+                    {action === "pause"
+                      ? "暂停"
+                      : action === "resume"
+                        ? "继续"
+                        : action === "abandon"
+                          ? "放弃任务"
+                          : action === "cleanup"
+                            ? task.phase === "downloaded"
+                              ? "清理临时文件"
+                              : "清理临时文件并移除记录"
+                            : "重试"}
+                  </button>
+                ))}
+                {downloadNeedsAttention(task) && (
+                  <RecheckButton
+                    task={task}
+                    busy={downloads.busy}
+                    controller={downloads.controller}
+                  />
+                )}
+                {task.phase === "downloaded" && (
                   <button
                     className="text-button"
-                    data-testid={"download-history-remove-" + task.id}
+                    data-testid={`download-history-remove-${task.id}`}
                     disabled={downloads.busy}
                     onClick={() => setHistorySelection([task])}
                   >
                     移除历史记录
                   </button>
-                </details>
-              </>
-            ) : (
-              <>
-                <div
-                  className={
-                    "progress-track" + (task.phase === "error" ? " error" : "")
-                  }
-                  role="progressbar"
-                  aria-label={
-                    task.title +
-                    (task.phase === "downloaded"
-                      ? " 历史完成进度"
-                      : " 下载图片")
-                  }
-                  aria-valuenow={
-                    task.filesTotal === null ? undefined : task.filesDone
-                  }
-                  aria-valuemin={0}
-                  aria-valuemax={task.filesTotal ?? undefined}
-                >
-                  <span
-                    style={{
-                      width: task.filesTotal
-                        ? `${(task.filesDone / task.filesTotal) * 100}%`
-                        : "0%",
-                    }}
-                  />
-                </div>
-                <div className="task-bottom">
-                  <span>
-                    {task.phase === "downloaded" && "历史完成："}
-                    {task.filesDone} / {task.filesTotal ?? "未知"} 张 ·{" "}
-                    {task.bytesDone.toLocaleString()} 字节
-                  </span>
-                  <div className="source-actions">
-                    {task.allowedActions.map((action) => (
-                      <button
-                        key={action}
-                        className="text-button"
-                        disabled={
-                          downloads.busy ||
-                          isSubmitting(task.source, task.workId) ||
-                          !canControlDownload(
-                            task,
-                            action,
-                            getDownloadScope(accounts, task.source),
-                          )
-                        }
-                        data-testid={`download-${action}-${task.id}`}
-                        onClick={() => {
-                          if (action === "abandon" || action === "cleanup") {
-                            setMaintenance({ task, action });
-                            return;
-                          }
-                          if (action !== "pause") {
-                            onReprepare(task);
-                            return;
-                          }
-                          void downloads.controller.control(
-                            getDownloadScope(accounts, task.source),
-                            task,
-                            action,
-                          );
-                        }}
-                      >
-                        {action === "pause"
-                          ? "暂停"
-                          : action === "resume"
-                            ? "继续"
-                            : action === "abandon"
-                              ? "放弃任务"
-                              : action === "cleanup"
-                                ? task.phase === "downloaded"
-                                  ? "清理临时文件"
-                                  : "清理临时文件并移除记录"
-                                : "重试"}
-                      </button>
-                    ))}
-                    {downloadNeedsAttention(task) && (
-                      <button
-                        className="text-button"
-                        data-testid={"download-recheck-" + task.id}
-                        disabled={downloads.busy || downloads.reading}
-                        onClick={() => void downloads.controller.read(true)}
-                      >
-                        {task.phase === "downloaded"
-                          ? "重新核对文件"
-                          : "刷新任务状态"}
-                      </button>
-                    )}
-                    {task.phase === "downloaded" && (
-                      <button
-                        className="text-button"
-                        data-testid={`download-history-remove-${task.id}`}
-                        disabled={downloads.busy}
-                        onClick={() => setHistorySelection([task])}
-                      >
-                        移除历史记录
-                      </button>
-                    )}
-                    {task.phase === "downloaded" &&
-                      task.localFiles === "missing" && (
-                        <button
-                          className="text-button"
-                          disabled={
-                            isSubmitting(task.source, task.workId) ||
-                            !downloads.ready
-                          }
-                          data-testid={"download-reprepare-" + task.id}
-                          onClick={() => onReprepare(task)}
-                        >
-                          重新下载
-                        </button>
-                      )}
-                  </div>
-                </div>
-                {task.phase !== "downloaded" &&
-                  task.phase !== "abandoned" &&
-                  task.filesTotal !== null &&
-                  task.filesDone === task.filesTotal && (
-                    <p
-                      className="source-notice"
-                      data-testid="download-finalization-pending"
-                    >
-                      图片已下载齐，保存或入库尚未完成。继续或重试时会先校验并复用已有进度。
-                    </p>
-                  )}
-                {task.errorCode && (
-                  <p className="source-notice">
-                    <strong>{downloadAttentionReason(task)}。 </strong>
-                    {downloadErrorMessage(task.errorCode)}
-                  </p>
-                )}
-                {((!getDownloadScope(accounts, task.source) &&
-                  task.allowedActions.some(
-                    (action) => action === "resume" || action === "retry",
-                  )) ||
-                  /SESSION|AUTH|ACCOUNT|CREDENTIAL|TOKEN|SOURCE_MISMATCH/.test(
-                    task.errorCode ?? "",
-                  )) && (
-                  <p className="quiet">
-                    请连接{sourceLabel(task.source)}账号后继续或重试。
-                    <button
-                      className="text-button"
-                      data-testid={"download-accounts-" + task.id}
-                      onClick={onOpenAccounts}
-                    >
-                      打开账号设置
-                    </button>
-                  </p>
-                )}
-                {task.phase === "error" &&
-                  /ROOT|DIRECTORY|DESTINATION|LIBRARY|INDEX_/.test(
-                    task.errorCode ?? "",
-                  ) && (
-                    <p className="quiet">
-                      <button
-                        className="text-button"
-                        data-testid={"download-select-directory-" + task.id}
-                        onClick={onChooseLibrary}
-                      >
-                        查看漫画库设置
-                      </button>
-                    </p>
-                  )}
-                <p className="download-destination quiet">
-                  {task.destinationDisplay}
-                </p>
-                {task.phase === "saving" && (
-                  <p className="quiet">
-                    正在打包、核验或登记；图片计数不是总完成进度。暂停队列会停止后续任务，当前保存将完成。
-                  </p>
-                )}
-                {task.phase === "paused" && (
-                  <p className="quiet">
-                    {task.allowedActions.includes("resume")
-                      ? "进度已保留，点击继续后执行。"
-                      : "正在暂停，当前图片处理结束后可继续。"}
-                  </p>
                 )}
                 {task.phase === "downloaded" &&
                   task.localFiles === "missing" && (
-                    <p className="quiet">
-                      原保存位置的作品文件已移除，保留历史完成记录。点击重新下载可直接加入队列。
-                    </p>
+                    <button
+                      className="text-button"
+                      disabled={submitting || !downloads.ready}
+                      data-testid={"download-reprepare-" + task.id}
+                      onClick={() => onReprepare(task)}
+                    >
+                      重新下载
+                    </button>
                   )}
-                {task.phase === "downloaded" &&
-                  task.localFiles === "incomplete" && (
-                    <p className="quiet">
-                      原目录或文件与这条完成记录不匹配，请核对电脑文件。历史完成记录保留。
-                    </p>
-                  )}
-                {task.phase === "downloaded" &&
-                  task.localFiles === "unavailable" && (
-                    <p className="quiet">
-                      保存目录当前不可用，或它的文件系统身份与这条记录不一致，尚不能确认文件状态。文件夹还在时，可以点上方的“按文件内容核对”；否则请重新选择可访问的保存目录。
-                      <button
-                        className="text-button"
-                        data-testid={"download-select-directory-" + task.id}
-                        onClick={onChooseLibrary}
-                      >
-                        选择电脑目录
-                      </button>
-                    </p>
-                  )}
-              </>
+              </div>
+            </div>
+            {task.phase !== "downloaded" &&
+              task.phase !== "abandoned" &&
+              task.filesTotal !== null &&
+              task.filesDone === task.filesTotal && (
+                <p
+                  className="source-notice"
+                  data-testid="download-finalization-pending"
+                >
+                  图片已下载齐，保存或入库尚未完成。继续或重试时会先校验并复用已有进度。
+                </p>
+              )}
+            {task.errorCode && (
+              <p className="source-notice">
+                <strong>{downloadAttentionReason(task)}。 </strong>
+                {downloadErrorMessage(task.errorCode)}
+              </p>
             )}
-          </div>
-        </article>
-      ))}
-    </div>
+            {((!getDownloadScope(accounts, task.source) &&
+              task.allowedActions.some(
+                (action) => action === "resume" || action === "retry",
+              )) ||
+              /SESSION|AUTH|ACCOUNT|CREDENTIAL|TOKEN|SOURCE_MISMATCH/.test(
+                task.errorCode ?? "",
+              )) && (
+              <p className="quiet">
+                请连接{sourceLabel(task.source)}账号后继续或重试。
+                <button
+                  className="text-button"
+                  data-testid={"download-accounts-" + task.id}
+                  onClick={onOpenAccounts}
+                >
+                  打开账号设置
+                </button>
+              </p>
+            )}
+            {task.phase === "error" &&
+              /ROOT|DIRECTORY|DESTINATION|LIBRARY|INDEX_/.test(
+                task.errorCode ?? "",
+              ) && (
+                <p className="quiet">
+                  <button
+                    className="text-button"
+                    data-testid={"download-select-directory-" + task.id}
+                    onClick={onChooseLibrary}
+                  >
+                    查看漫画库设置
+                  </button>
+                </p>
+              )}
+            <p className="download-destination quiet">
+              {task.destinationDisplay}
+            </p>
+            {task.phase === "saving" && (
+              <p className="quiet">
+                正在打包、核验或登记；图片计数不是总完成进度。暂停队列会停止后续任务，当前保存将完成。
+              </p>
+            )}
+            {task.phase === "paused" && (
+              <p className="quiet">
+                {task.allowedActions.includes("resume")
+                  ? "进度已保留，点击继续后执行。"
+                  : "正在暂停，当前图片处理结束后可继续。"}
+              </p>
+            )}
+            {task.phase === "downloaded" && task.localFiles === "missing" && (
+              <p className="quiet">
+                原保存位置的作品文件已移除，保留历史完成记录。点击重新下载可直接加入队列。
+              </p>
+            )}
+            {task.phase === "downloaded" &&
+              task.localFiles === "incomplete" && (
+                <p className="quiet">
+                  原目录或文件与这条完成记录不匹配，请核对电脑文件。历史完成记录保留。
+                </p>
+              )}
+            {task.phase === "downloaded" &&
+              task.localFiles === "unavailable" && (
+                <p className="quiet">
+                  保存目录当前不可用，或它的文件系统身份与这条记录不一致，尚不能确认文件状态。文件夹还在时，可以点上方的“按文件内容核对”；否则请重新选择可访问的保存目录。
+                  <button
+                    className="text-button"
+                    data-testid={"download-select-directory-" + task.id}
+                    onClick={onChooseLibrary}
+                  >
+                    选择电脑目录
+                  </button>
+                </p>
+              )}
+          </>
+        )}
+      </div>
+    </article>
   );
 });
