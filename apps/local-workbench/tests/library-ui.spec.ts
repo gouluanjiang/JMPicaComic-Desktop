@@ -785,6 +785,38 @@ test("settings keywords select matching sections and preserve appearance drafts 
   expect(await commands(page, "write_preferences")).toEqual([]);
 });
 
+test("the recent shelf stays in admission order across sorting, filtering and search", async ({
+  page,
+}) => {
+  await installMock(page, { pcCount: 30, usability: true });
+  const shelf = page.locator(".library-recent h3");
+  const titles = ["合成电脑作品 0002", "合成电脑作品 0001"];
+  const heading = page.locator(".library-list-heading p");
+  await expect(shelf).toHaveText(titles);
+  await expect(heading).toContainText("已入库 29 · 待核对 1");
+  await page.getByTestId("library-sort").selectOption("title");
+  await expect(
+    page.getByTestId("library-grid").locator("h3").first(),
+  ).toHaveText(titles[1]);
+  await expect(shelf).toHaveText(titles);
+  await page.getByTestId("library-filter-review").click();
+  await expect(shelf).toHaveCount(0);
+  await expect(heading).toContainText("已入库 0 · 待核对 1");
+  await page.getByTestId("library-filter-owned").click();
+  await expect(heading).toContainText("已入库 29 · 待核对 0");
+  await page.getByTestId("library-filter-all").click();
+  await page.getByTestId("search-input").fill("0003");
+  await expect(shelf).toHaveCount(0);
+  await expect(heading).toContainText("已入库 0 · 待核对 1");
+  await page.getByTestId("search-input").fill("");
+  await expect(shelf).toHaveText(titles);
+  await expect(heading).toContainText("已入库 29 · 待核对 1");
+  await shelf.first().getByRole("button").click();
+  await expect(page.getByTestId("library-detail-back")).toBeVisible();
+  await page.getByTestId("library-detail-back").click();
+  await expect(shelf).toHaveText(titles);
+});
+
 test("library admission sorting and state filters combine with search and preserve unknown dates", async ({
   page,
 }) => {

@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { libraryAddedAt } from "../src/library-matching.ts";
+import {
+  libraryAddedAt,
+  libraryFilterMatches,
+  librarySorts,
+} from "../src/library-matching.ts";
 import {
   createLibrarySearch,
   filterLibraryItems,
@@ -481,6 +485,64 @@ test("empty-query counting does not read search-only fields or sort titles", () 
   const result = searchLibraryItems([entry], "  ");
   assert.equal(result.items[0], entry);
   assert.deepEqual(result.counts, { all: 1, owned: 1, review: 0 });
+});
+
+test("admission order reads each date once, needs titles only on ties and keeps unknown dates last", () => {
+  const entries = [5, 2, 3, 1, 4].map((n) => item(n, { modifiedAt: null }));
+  const reads = new Map();
+  for (const [index, entry] of entries.entries()) {
+    Object.defineProperties(entry, {
+      addedAt: {
+        get() {
+          assert.ok(!reads.has(entry.id));
+          reads.set(entry.id, true);
+          return [null, 100, 100, 500, 0][index];
+        },
+      },
+      title: {
+        get() {
+          assert.ok(index === 1 || index === 2);
+          return index === 1 ? "Ａ" : "a";
+        },
+      },
+    });
+  }
+  for (const [sort, expected] of [
+    ["added-desc", [1, 2, 3, 4, 5]],
+    ["added-asc", [4, 2, 3, 1, 5]],
+  ]) {
+    reads.clear();
+    assert.deepEqual(
+      sortLibraryItems(entries, sort).map((e) => e.id),
+      expected.map(entryId),
+    );
+    assert.equal(reads.size, entries.length);
+  }
+});
+
+test("searching an ordered snapshot preserves filter results and stable date ties", () => {
+  const entries = [8, 3, 6, 4, 5, 1, 2, 7].map((n) =>
+    item(n, {
+      title: n % 3 ? "图书 Ａ" : "书目",
+      modifiedAt: n % 4 === 0 ? null : 100,
+      versionUpdatedAt: n % 2 ? "2026-01-01" : null,
+      pageCount: n % 3 === 1 ? 0 : 10,
+    }),
+  );
+  for (const sort of librarySorts) {
+    const search = createLibrarySearch(sortLibraryItems(entries, sort));
+    for (const q of ["", "a 图书", "书目", "未命中"]) {
+      const { items, counts } = search(q);
+      for (const filter of ["all", "owned", "review"]) {
+        const expected = filterLibraryItems(entries, q, sort, filter);
+        assert.equal(counts[filter], expected.length);
+        assert.deepEqual(
+          items.filter((e) => libraryFilterMatches(e, filter)),
+          expected,
+        );
+      }
+    }
+  }
 });
 
 test("library storage failures give distinct bounded guidance without revealing native exception text", () => {

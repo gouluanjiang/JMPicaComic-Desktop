@@ -15,7 +15,7 @@ export function libraryAddedAt(
   item: Pick<LibraryItem, "addedAt" | "modifiedAt">,
 ): number | null {
   const { addedAt = null, modifiedAt } = item;
-  if (addedAt == null) return modifiedAt;
+  if (addedAt == null) return modifiedAt ?? null;
   return modifiedAt == null ? addedAt : Math.min(addedAt, modifiedAt);
 }
 
@@ -28,19 +28,6 @@ export const librarySorts = [
   "updated-asc",
 ] as const;
 export type LibrarySort = (typeof librarySorts)[number];
-export function compareAdded(
-  a: LibraryItem,
-  b: LibraryItem,
-  sort: LibrarySort,
-) {
-  if (sort !== "added-asc" && sort !== "added-desc") return 0;
-  const first = libraryAddedAt(a);
-  const second = libraryAddedAt(b);
-  if (first == null && second == null) return 0;
-  if (first == null) return 1;
-  if (second == null) return -1;
-  return (first - second) * (sort === "added-asc" ? 1 : -1);
-}
 export function libraryFilterMatches(item: LibraryItem, filter: LibraryFilter) {
   return (
     filter === "all" ||

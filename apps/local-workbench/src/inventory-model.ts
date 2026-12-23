@@ -1,6 +1,7 @@
 import type { LibraryItem, LibrarySnapshot } from "./library-types.ts";
 import type { SourceWork } from "./source-types.ts";
 import type { DownloadInventorySnapshot } from "./download-types.ts";
+import { fileNeedsReview } from "./library-matching.ts";
 
 /** Explicit same-source download/review records plus current file presence. */
 export interface InventoryMatch {
@@ -8,9 +9,7 @@ export interface InventoryMatch {
   items: LibraryItem[];
 }
 export const readableLibraryItem = (item: LibraryItem) =>
-  item.state === "indexed" &&
-  item.errorCode === null &&
-  (item.pageCount ?? 0) > 0;
+  !fileNeedsReview(item);
 export const libraryItemStatus = (item: LibraryItem) =>
   readableLibraryItem(item) ? "已入库 · 电脑漫画库" : "文件待核对";
 export const inventoryScopeNote =

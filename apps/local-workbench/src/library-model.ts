@@ -1,10 +1,10 @@
 import type { LibraryItem, LibraryReference } from "./library-types.ts";
 import type { Source } from "./source-types.ts";
-import { sortByWorkDate } from "./work-dates.ts";
+import { compareNullableTime, sortByWorkDate } from "./work-dates.ts";
 import {
   libraryReferences,
   libraryFilterMatches,
-  compareAdded,
+  libraryAddedAt,
 } from "./library-matching.ts";
 import type { LibraryFilter, LibrarySort } from "./library-matching.ts";
 
@@ -74,16 +74,25 @@ export function sortLibraryItems(
 ): LibraryItem[] {
   if (sort === "updated-asc" || sort === "updated-desc")
     return sortByWorkDate(items, (item) => item.versionUpdatedAt, sort);
-  // Normalize each title once, rather than for every comparison.
+  // Read each date once. Only tied rows (or a title sort) need a title key.
+  const ascending = sort === "added-asc";
   return items
-    .map((item) => ({ item, title: normalizeLibraryText(item.title) }))
+    .map((item) => ({
+      item,
+      time:
+        sort === "title"
+          ? null
+          : sort === "modified"
+            ? (item.modifiedAt ?? 0)
+            : libraryAddedAt(item),
+      title: undefined as string | undefined,
+    }))
     .sort(
       (a, b) =>
-        compareAdded(a.item, b.item, sort) ||
-        (sort === "modified"
-          ? (b.item.modifiedAt ?? 0) - (a.item.modifiedAt ?? 0)
-          : 0) ||
-        a.title.localeCompare(b.title) ||
+        compareNullableTime(a.time, b.time, ascending) ||
+        (a.title ??= normalizeLibraryText(a.item.title)).localeCompare(
+          (b.title ??= normalizeLibraryText(b.item.title)),
+        ) ||
         a.item.id.localeCompare(b.item.id),
     )
     .map(({ item }) => item);

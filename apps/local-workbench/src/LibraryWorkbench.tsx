@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { useLatestCallbacks } from "./dormant.ts";
 import { CoverInteraction, useReaderAccess } from "./reader-access.tsx";
 import { recordLibraryVisit } from "./work-visits.ts";
 import { useCoverRetry } from "./cover-retry.tsx";
@@ -63,6 +63,8 @@ import {
 } from "./library-matching.ts";
 import type { LibraryFilter, LibrarySort } from "./library-matching.ts";
 import { PageHelp } from "./PageHelp.tsx";
+
+const libraryKey = (item: LibraryItem) => item.id;
 
 export function useLibrary(adapter: LibraryAdapter, enabled: boolean) {
   const [controller] = useState(() => new LibraryController(adapter));
@@ -242,6 +244,14 @@ export function LibraryControls({
   compact?: boolean;
 }) {
   const { snapshot, busy, error, controller } = library;
+  const count = useMemo(
+    () =>
+      snapshot.items.reduce(
+        (total, item) => total + Number(item.errorCode !== "LIBRARY_RECYCLED"),
+        0,
+      ),
+    [snapshot.items],
+  );
   return (
     <div className={"library-read-controls" + (compact ? " is-compact" : "")}>
       <div className="source-actions">
@@ -320,12 +330,7 @@ export function LibraryControls({
               : error || snapshot.phase === "error"
                 ? "读取未完成"
                 : "尚未读取"}{" "}
-        ·{" "}
-        {
-          snapshot.items.filter((item) => item.errorCode !== "LIBRARY_RECYCLED")
-            .length
-        }{" "}
-        个电脑作品
+        · {count} 个电脑作品
         {snapshot.skipped > 0 ? ` · 跳过 ${snapshot.skipped} 项` : ""}
         {snapshot.freshness === "cached" && !compact
           ? " · 上次目录记录，可重新读取以发现增删"
@@ -622,12 +627,22 @@ export function LibraryWorkbench({
     [library.snapshot.items, contentRevision],
   );
   const inventoryFailed = Boolean(library.error);
+  // The shelf and the default list share one ordering. Keep it lazy when a
+  // different sort is selected and the shelf is hidden by a search or filter.
+  const newest = useMemo(() => {
+    let ordered: LibraryItem[] | undefined;
+    return () => (ordered ??= sortLibraryItems(visibleItems, "added-desc"));
+  }, [visibleItems]);
   // Typing stays responsive: the search box shows each key at once and the
-  // list follows as soon as the browser has a moment.
+  // list follows as soon as the browser has a moment. Searching a sorted list
+  // preserves tie order without sorting every successive set of matches.
   const searchQuery = useDeferredValue(query);
   const search = useMemo(
-    () => createLibrarySearch(visibleItems),
-    [visibleItems],
+    () =>
+      createLibrarySearch(
+        sort === "added-desc" ? newest() : sortLibraryItems(visibleItems, sort),
+      ),
+    [visibleItems, sort, newest],
   );
   const searched = useMemo(() => {
     const result = search(searchQuery);
@@ -642,18 +657,13 @@ export function LibraryWorkbench({
         }
       : result;
   }, [search, searchQuery, inventoryFailed]);
-  const items = useMemo(
-    () =>
-      sortLibraryItems(
-        searched.items.filter((item) =>
-          inventoryFailed
-            ? filter !== "owned"
-            : libraryFilterMatches(item, filter),
-        ),
-        sort,
-      ),
-    [searched, sort, filter, inventoryFailed],
-  );
+  const items = useMemo(() => {
+    const count = searched.counts[filter];
+    if (count === searched.items.length) return searched.items;
+    if (!count) return [];
+    return searched.items.filter((item) => libraryFilterMatches(item, filter));
+  }, [searched, filter]);
+  const readable = filter === "review" ? 0 : searched.counts.owned;
   const detail = detailId ? findLibraryItem(visibleItems, detailId) : undefined;
   const itemKeys = useMemo(() => items.map((item) => item.id), [items]);
   useBrowseSession({
@@ -758,95 +768,105 @@ export function LibraryWorkbench({
     setDetailId(null);
     requestAnimationFrame(() => grid.current?.restore(anchor.current));
   }
-  // Only worth showing once it cannot be the whole list. The dates stay in the
-  // grid's own card text and the detail page.
-  const recentItems =
-    !query && filter === "all" && visibleItems.length >= density * 2
-      ? sortLibraryItems(
-          visibleItems.filter((item) => libraryAddedAt(item) != null),
-          "added-desc",
-        ).slice(0, density)
-      : [];
-  const renderCard = (item: LibraryItem, shelf = false) => (
-    <article
-      className="source-card"
-      data-testid={shelf ? undefined : "library-card-" + item.id}
-      data-library-id={shelf ? undefined : item.id}
-    >
-      <div className="source-card-cover">
-        <CoverInteraction
-          className="library-cover-open source-language-cover"
-          title={item.title}
-          testId={(shelf ? "library-recent-open-" : "library-open-") + item.id}
-          request={
-            library.snapshot.rootId
-              ? {
-                  kind: "library",
-                  rootId: library.snapshot.rootId,
-                  generation: library.snapshot.generation,
-                  entryId: item.id,
-                }
-              : null
-          }
-          onDetails={() => open(item)}
-          localActions={{
-            reveal: () => fileOperation(item, "reveal", library.snapshot),
-            recycle: () => fileOperation(item, "recycle", library.snapshot),
-            recycleDisabled:
-              library.busy ||
-              !["zip", "cbz"].includes(item.format) ||
-              ["reading", "paused"].includes(library.snapshot.phase),
-          }}
+  const { onOpen, onFile } = useLatestCallbacks({
+    onOpen: open,
+    onFile: fileOperation,
+  });
+  const {
+    snapshot,
+    busy,
+    controller: { adapter },
+  } = library;
+  const renderCard = useCallback(
+    (item: LibraryItem, shelf = false) => (
+      <article
+        key={item.id}
+        className="source-card"
+        data-testid={shelf ? undefined : "library-card-" + item.id}
+        data-library-id={shelf ? undefined : item.id}
+      >
+        <div className="source-card-cover">
+          <CoverInteraction
+            className="library-cover-open source-language-cover"
+            title={item.title}
+            testId={
+              (shelf ? "library-recent-open-" : "library-open-") + item.id
+            }
+            request={
+              snapshot.rootId
+                ? {
+                    kind: "library",
+                    rootId: snapshot.rootId,
+                    generation: snapshot.generation,
+                    entryId: item.id,
+                  }
+                : null
+            }
+            onDetails={() => onOpen(item)}
+            localActions={{
+              reveal: () => onFile(item, "reveal", snapshot),
+              recycle: () => onFile(item, "recycle", snapshot),
+              recycleDisabled:
+                busy ||
+                !["zip", "cbz"].includes(item.format) ||
+                ["reading", "paused"].includes(snapshot.phase),
+            }}
+          >
+            <LibraryCover adapter={adapter} snapshot={snapshot} item={item} />
+            <SourceLanguageBadge tags={item.tags} localVersion />
+          </CoverInteraction>
+        </div>
+        <h3>
+          <button onClick={() => onOpen(item)}>{item.title}</button>
+        </h3>
+        <AuthorLinks authors={item.authors} />
+        <p
+          className={`source-card-state${
+            !inventoryFailed && readableLibraryItem(item) ? " is-ordinary" : ""
+          }`}
         >
-          <LibraryCover
-            adapter={library.controller.adapter}
-            snapshot={library.snapshot}
-            item={item}
-          />
-          <SourceLanguageBadge tags={item.tags} localVersion />
-        </CoverInteraction>
-      </div>
-      <h3>
-        <button onClick={() => open(item)}>{item.title}</button>
-      </h3>
-      <AuthorLinks authors={item.authors} />
-      <p
-        className={`source-card-state${
-          !library.error &&
-          readableLibraryItem(item) &&
-          item.state === "indexed" &&
-          !item.errorCode
-            ? " is-ordinary"
-            : ""
-        }`}
-      >
-        {library.error ? "文件待核对" : libraryItemStatus(item)}
-        {item.state !== "indexed"
-          ? item.state === "unsupported"
-            ? " · 格式暂不支持"
-            : " · 无法读取"
-          : ""}
-        {item.errorCode === "LIBRARY_COVER_ONLY"
-          ? " · 正文未读取"
-          : item.errorCode === "LIBRARY_DOWNLOAD_INCOMPLETE"
-            ? " · 含下载中章节"
+          {inventoryFailed ? "文件待核对" : libraryItemStatus(item)}
+          {item.state !== "indexed"
+            ? item.state === "unsupported"
+              ? " · 格式暂不支持"
+              : " · 无法读取"
             : ""}
-      </p>
-      <p
-        className="source-card-date"
-        title={formatWorkDate(item.versionUpdatedAt, true) ?? undefined}
-      >
-        版本更新：
-        {formatWorkDate(item.versionUpdatedAt) ?? "版本时间未知"}
-      </p>
-      <p
-        className="source-card-date is-added-date"
-        title={formatTimestamp(libraryAddedAt(item), true) ?? undefined}
-      >
-        入库时间：
-        {formatTimestamp(libraryAddedAt(item)) ?? "历史记录未知"}
-      </p>
-    </article>
+          {item.errorCode === "LIBRARY_COVER_ONLY"
+            ? " · 正文未读取"
+            : item.errorCode === "LIBRARY_DOWNLOAD_INCOMPLETE"
+              ? " · 含下载中章节"
+              : ""}
+        </p>
+        <p
+          className="source-card-date"
+          title={formatWorkDate(item.versionUpdatedAt, true) ?? undefined}
+        >
+          版本更新：
+          {formatWorkDate(item.versionUpdatedAt) ?? "版本时间未知"}
+        </p>
+        <p
+          className="source-card-date is-added-date"
+          title={formatTimestamp(libraryAddedAt(item), true) ?? undefined}
+        >
+          入库时间：
+          {formatTimestamp(libraryAddedAt(item)) ?? "历史记录未知"}
+        </p>
+      </article>
+    ),
+    [snapshot, adapter, busy, inventoryFailed, onOpen, onFile],
+  );
+  // Unknown dates sort last. Only inspect the first row for the shelf.
+  const showRecent =
+    !query && filter === "all" && visibleItems.length >= density * 2;
+  const recentCards = useMemo(
+    () =>
+      showRecent
+        ? newest()
+            .slice(0, density)
+            .filter((item) => libraryAddedAt(item) != null)
+            .map((item) => renderCard(item, true))
+        : [],
+    [showRecent, newest, density, renderCard],
   );
   return (
     <div
@@ -911,16 +931,14 @@ export function LibraryWorkbench({
               ))}
             </div>
           </div>
-          {recentItems.length > 0 && (
+          {recentCards.length > 0 && (
             <section
               className="library-recent"
               aria-labelledby="library-recent-title"
             >
               <h2 id="library-recent-title">最近入库</h2>
               <div className="source-grid" data-density={density}>
-                {recentItems.map((item) => (
-                  <Fragment key={item.id}>{renderCard(item, true)}</Fragment>
-                ))}
+                {recentCards}
               </div>
             </section>
           )}
@@ -953,7 +971,7 @@ export function LibraryWorkbench({
                 {items.length} 个作品{query ? "匹配搜索" : ""}
                 {library.error
                   ? " · 文件待核对"
-                  : ` · 已入库 ${items.filter(readableLibraryItem).length} · 待核对 ${items.filter((item) => !readableLibraryItem(item)).length}`}
+                  : ` · 已入库 ${readable} · 待核对 ${items.length - readable}`}
               </p>
               <label>
                 排序{" "}
@@ -1016,8 +1034,8 @@ export function LibraryWorkbench({
                 items={items}
                 density={density}
                 testId="library-grid"
-                itemKey={(item) => item.id}
-                renderItem={(item) => renderCard(item)}
+                itemKey={libraryKey}
+                renderItem={renderCard}
               />
             )}
           </>
