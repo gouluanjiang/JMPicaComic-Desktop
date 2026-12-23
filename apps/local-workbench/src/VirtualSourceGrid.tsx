@@ -250,8 +250,14 @@ function Grid<T>(
     const update = () => {
       frame = 0;
       if (root.clientWidth === 0 || main.clientHeight === 0) return;
+      // A late-wrapping header can move the grid without changing a row.
+      // Read its origin even on the fast path, but skip all row measurements.
+      const offset =
+        main.scrollTop +
+        root.getBoundingClientRect().top -
+        main.getBoundingClientRect().top;
       if (!needsMeasure && measuredRows.current) {
-        publish({ ...metrics.current, scroll: main.scrollTop });
+        publish({ ...metrics.current, offset, scroll: main.scrollTop });
         return;
       }
       needsMeasure = false;
@@ -305,10 +311,6 @@ function Grid<T>(
         !pending.current
           ? capture()
           : null;
-      const offset =
-        main.scrollTop +
-        root.getBoundingClientRect().top -
-        main.getBoundingClientRect().top;
       const next = {
         columns,
         gap,
@@ -361,6 +363,8 @@ function Grid<T>(
     const observer = new ResizeObserver(schedule);
     observer.observe(root);
     observer.observe(main);
+    if (root.parentElement && root.parentElement !== main)
+      observer.observe(root.parentElement);
     main.addEventListener("scroll", scroll, { passive: true });
     // New user input takes precedence over the remaining layout-settling frames.
     main.addEventListener("wheel", cancelRestore, {

@@ -1089,6 +1089,58 @@ test("decoded offscreen covers release while compressed covers survive scrolling
   expect(await commands(page, "library_scan")).toEqual([]);
 });
 
+test("late layout above the grid preserves the actual card offset across a density change", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1672, height: 941 });
+  await installMock(page, { pcCount: 586 });
+  const grid = page.getByTestId("library-grid");
+  const anchor = await grid.evaluate(async (node) => {
+    const main = node.closest("main")!;
+    const settle = async () => {
+      for (let frame = 0; frame < 12; frame++)
+        await new Promise(requestAnimationFrame);
+    };
+    main.style.overflowAnchor = "none";
+    main.scrollTop = 12000;
+    await settle();
+    // Simulate a notice wrapping after the grid has already settled.
+    node.style.marginTop =
+      parseFloat(getComputedStyle(node).marginTop) + 88 + "px";
+    main.scrollTop += 3;
+    await settle();
+    const top = main.getBoundingClientRect().top;
+    const card = Array.from(
+      node.querySelectorAll<HTMLElement>("[data-virtual-key]"),
+    ).find((item) => item.getBoundingClientRect().top >= top - 0.5)!;
+    return {
+      id: card.dataset.virtualKey!,
+      offset: card.getBoundingClientRect().top - top,
+    };
+  });
+  await page
+    .getByTestId("library-density-5")
+    .evaluate((button: HTMLButtonElement) => button.click());
+  await expect(grid.locator(".source-virtual-row").first()).toHaveAttribute(
+    "data-columns",
+    "5",
+  );
+  const card = grid.locator('[data-virtual-key="' + anchor.id + '"]');
+  await expect
+    .poll(() =>
+      card.evaluate(
+        (item, offset) =>
+          Math.abs(
+            item.getBoundingClientRect().top -
+              item.closest("main")!.getBoundingClientRect().top -
+              offset,
+          ),
+        anchor.offset,
+      ),
+    )
+    .toBeLessThanOrEqual(1);
+});
+
 test("PC density changes and a detail return retain a deep catalog anchor", async ({
   page,
 }) => {
