@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DownloadController,
+  createDownloadQueueView,
+  createQueueSnapshotView,
+  createDownloadFeedback,
   filterDownloadTasks,
   downloadQueueFilters,
   downloadQueueSummary,
@@ -74,6 +77,54 @@ test("every valid task belongs to exactly one category including full-image pend
     attention: 4,
     downloaded: 1,
   });
+});
+
+test("queue search shares category counts and lazily indexes only the current snapshot", () => {
+  let titles = 0,
+    timestamps = 0;
+  const rows = [
+    task(1, "queued"),
+    task(2, "downloaded"),
+    task(3, "downloaded", { localFiles: "unavailable" }),
+    task(4, "abandoned"),
+    task(5, "downloaded"),
+    task(6, "paused", { source: "Pica" }),
+  ].map((row) => ({
+    ...row,
+    get title() {
+      titles++;
+      return row.title;
+    },
+    get updatedAt() {
+      timestamps++;
+      return row.updatedAt;
+    },
+  }));
+  const view = createDownloadQueueView(rows);
+  assert.deepEqual(view("active").counts, {
+    active: 2,
+    error: 2,
+    downloaded: 2,
+  });
+  assert.equal(titles, 0);
+  const errors = view("error", " ＳＹＮ ", "JM");
+  assert.deepEqual(errors.counts, { active: 1, error: 2, downloaded: 2 });
+  assert.deepEqual(errors.tasks, [rows[2], rows[3]]);
+  assert.equal(titles, 5);
+  assert.equal(timestamps, 0);
+  assert.deepEqual(view("downloaded", "synT", "JM").tasks, [rows[4], rows[1]]);
+  assert.equal(titles, 5);
+  assert.deepEqual(view("active", "哔咔").tasks, [rows[5]]);
+  assert.equal(titles, 6);
+  const refreshed = createDownloadQueueView([
+    task(1, "error", { title: "新标题" }),
+  ]);
+  assert.deepEqual(refreshed("active", "syn").counts, {
+    active: 0,
+    error: 0,
+    downloaded: 0,
+  });
+  assert.equal(refreshed("error", "新").tasks.length, 1);
 });
 
 test("success ordering uses completion time with stable ties and presence checks do not rewrite the input", () => {
@@ -250,4 +301,101 @@ test("abandoned rows remain manageable in attention without returning to the act
   assert.deepEqual(filterDownloadTasks([abandoned], "error"), [abandoned]);
   assert.deepEqual(filterDownloadTasks([abandoned], "downloaded"), []);
   assert.equal(downloadQueueFilters.length, 3);
+});
+
+test("only identical validated rows survive polling, reorders, file rechecks and action changes", () => {
+  const present = createQueueSnapshotView();
+  const input = {
+    revision: 5,
+    tasks: [
+      task(1, "queued", {
+        tags: ["one", "two"],
+        allowedActions: ["pause", "abandon"],
+      }),
+      task(2, "downloaded"),
+      task(3, "error", { rootId: hash(4), allowedActions: ["retry"] }),
+    ],
+  };
+  const first = present(input);
+  assert.equal(present(structuredClone(input)), first);
+  const revisionOnly = present({ ...structuredClone(input), revision: 6 });
+  assert.equal(revisionOnly.revision, 6);
+  assert.equal(revisionOnly.tasks, first.tasks);
+  const [waiting, receipt, failed] = first.tasks;
+  const read = structuredClone(revisionOnly);
+  read.tasks.reverse();
+  read.tasks[1].localFiles = "missing";
+  const checked = present(read);
+  assert.equal(checked.tasks[0], failed);
+  assert.equal(checked.tasks[2], waiting);
+  assert.notEqual(checked.tasks[1], receipt);
+  assert.equal(checked.tasks[1].localFiles, "missing");
+  assert.equal(receipt.localFiles, "present");
+  for (const change of [
+    { tags: ["two", "one"] },
+    { tags: [] },
+    { revision: 2 },
+    { title: "new" },
+    { rootId: hash(6) },
+    { allowedActions: ["pause"] },
+    { allowedActions: ["abandon", "pause"] },
+    { bytesDone: 101 },
+  ]) {
+    const previous = present(structuredClone(input));
+    const next = structuredClone(input);
+    Object.assign(next.tasks[0], change);
+    const view = present(next);
+    assert.deepEqual(view, next);
+    assert.notEqual(view.tasks[0], previous.tasks[0]);
+    assert.equal(view.tasks[1], previous.tasks[1]);
+  }
+  assert.deepEqual(present({ revision: 7, tasks: [] }).tasks, []);
+});
+
+test("card feedback indexes each task once and keeps source, root, order and submission precedence", () => {
+  let reads = 0;
+  const rows = [
+    task(1, "downloaded"),
+    task(2, "queued", { workId: "1", rootId: hash(2) }),
+    task(3, "error", { workId: "1", rootId: hash(1) }),
+    task(4, "paused", { workId: "1" }),
+    task(5, "downloaded", { workId: "1", source: "Pica" }),
+    task(6, "downloaded", { localFiles: "missing" }),
+    task(7, "abandoned"),
+  ].map((row) => ({
+    ...row,
+    get workId() {
+      reads++;
+      return row.workId;
+    },
+  }));
+  const state = {
+    snapshot: { revision: 1, tasks: rows },
+    submittingKeys: ["JM:8"],
+  };
+  const lookup = createDownloadFeedback(state, hash(1));
+  const indexed = reads;
+  assert.ok(indexed <= rows.length);
+  for (let i = 0; i < 30; i++) {
+    assert.deepEqual(lookup({ source: "JM", workId: "1" }), {
+      label: "重试下载",
+      disabled: false,
+    });
+    assert.deepEqual(lookup({ source: "Pica", workId: "1" }), {
+      label: "已入库",
+      disabled: true,
+    });
+    assert.equal(lookup({ source: "JM", workId: "6" }).label, "下载到漫画库");
+    assert.equal(lookup({ source: "JM", workId: "7" }).disabled, true);
+    assert.equal(lookup({ source: "JM", workId: "008" }).label, "正在加入…");
+  }
+  assert.equal(reads, indexed);
+  assert.equal(
+    createDownloadFeedback(state, hash(2))({ source: "JM", workId: "1" }).label,
+    "已排队",
+  );
+  assert.equal(
+    createDownloadFeedback(state, hash(3))({ source: "JM", workId: "1" }).label,
+    "继续下载",
+  );
 });

@@ -296,3 +296,67 @@ test("runtime filter states have entry and byte limits and oversized values are 
       cache.browseCacheLimits.positionBytes,
   );
 });
+
+test("scroll offsets reuse bounded neighbors only within the same list and anchor", async () => {
+  const cache = await freshCache();
+  const keys = Array.from({ length: 16000 }, (_, i) =>
+    String(i).padStart(64, "0"),
+  );
+  const owner = Symbol(),
+    save = cache.createBrowsePositionSaver("test", { owner });
+  const initial = save(positionFor(keys, 8000));
+  const charge = cache.browseCacheUsage().positions;
+  const adjusted = save({
+    keys,
+    scroll: 910,
+    anchor: { key: keys[8000], offset: 33 },
+  });
+  assert.equal(adjusted.keys, initial.keys);
+  assert.equal(cache.readBrowsePosition("test").anchor.offset, 33);
+  assert.equal(cache.readBrowsePosition("test").scroll, 910);
+  assert.deepEqual(cache.browseCacheUsage().positions, charge);
+  const next = save(positionFor(keys, 14000));
+  assert.notEqual(next.keys, initial.keys);
+  assert.ok(next.keys.includes(keys[14000]));
+  const reshuffled = save(positionFor([keys[14000], keys[5]]));
+  assert.deepEqual(reshuffled.keys, [keys[14000], keys[5]]);
+  assert.equal(cache.resolveBrowseAnchor(reshuffled, [keys[5]]).key, keys[5]);
+  cache.forgetBrowseOwner(owner);
+  assert.equal(cache.readBrowsePosition("test"), undefined);
+});
+
+test("a deep grid anchor skips the list prefix but never trusts a stale slot", async () => {
+  const cache = await freshCache();
+  const keys = Array.from({ length: 20000 }, (_, i) => "JM:" + i);
+  let reads = 0;
+  Object.defineProperty(keys, 0, {
+    get() {
+      reads++;
+      return "JM:0";
+    },
+  });
+  const anchor = { index: 15500, key: "JM:15500", offset: 17 };
+  const saved = cache.saveBrowsePosition("grid", {
+    anchor,
+    keys,
+    scroll: 500000,
+  });
+  assert.equal(cache.resolveBrowseAnchor(saved, keys), anchor);
+  assert.equal(reads, 0);
+  assert.ok(saved.keys.length <= cache.browseCacheLimits.keysPerPosition);
+  assert.ok(saved.keys.includes(anchor.key));
+  [keys[15500], keys[20]] = [keys[20], keys[15500]];
+  assert.deepEqual(cache.resolveBrowseAnchor(saved, keys), {
+    ...anchor,
+    index: 20,
+  });
+  assert.deepEqual(
+    cache.resolveBrowseAnchor(saved, [keys[15499], keys[15501]]),
+    {
+      ...anchor,
+      key: keys[15501],
+      index: 1,
+    },
+  );
+  assert.equal(cache.resolveBrowseAnchor(saved, [keys[15500]]), null);
+});

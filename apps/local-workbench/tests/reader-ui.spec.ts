@@ -15,6 +15,7 @@ declare global {
       releaseChapter?: () => void;
       knownChapters: string[];
       firstChapterPages: number;
+      imageWidth: number;
       imageHeight: number;
       finalImageHeight: number | null;
       hold: boolean;
@@ -59,6 +60,7 @@ test.beforeEach(async ({ page }) => {
       holdChapter: null,
       knownChapters: [],
       firstChapterPages: 10000,
+      imageWidth: 720,
       imageHeight: 1000,
       finalImageHeight: null,
       hold: false,
@@ -121,11 +123,11 @@ test.beforeEach(async ({ page }) => {
             args.pageIndex === count - 1
               ? (state.finalImageHeight ?? state.imageHeight)
               : state.imageHeight;
-          canvas.width = 720;
+          canvas.width = state.imageWidth;
           canvas.height = height;
           const context = canvas.getContext("2d")!;
           context.fillStyle = args.chapterId === "one" ? "#593982" : "#245e47";
-          context.fillRect(0, 0, 720, height);
+          context.fillRect(0, 0, canvas.width, height);
           context.fillStyle = "#fff";
           context.font = "50px sans-serif";
           context.fillText(
@@ -138,7 +140,7 @@ test.beforeEach(async ({ page }) => {
             chapterId: args.chapterId,
             pageIndex: args.pageIndex,
             dataUrl: canvas.toDataURL("image/png"),
-            width: 720,
+            width: canvas.width,
             height,
           };
         }
@@ -850,7 +852,31 @@ test("twenty known short pages at minimum zoom keep the final image visible befo
   expect(geometry.width).toBeCloseTo(geometry.viewportWidth * 0.25, 1);
   expect(geometry.height).toBeCloseTo(geometry.viewportHeight / 10, 1);
   expect(geometry.objectFit).toBe("contain");
+  // Advance the real dismissal animation without adding a timer to every CI
+  // run. The hint must release hit testing and remain keyboard accessible.
+  await viewport.focus();
+  const hint = page.locator(".reader-chapter-end");
+  const bottomBefore = await viewport.evaluate((element) => element.scrollTop);
+  await hint.evaluate((node) =>
+    node.getAnimations().forEach((animation) => animation.finish()),
+  );
+  await expect(hint).toHaveCSS("opacity", "0");
+  const next = page.getByRole("button", { name: "下一章", exact: true });
+  await expect(next).toHaveCSS("pointer-events", "none");
+  await page.keyboard.press("Tab");
+  await expect(next).toBeFocused();
+  await expect(hint).toHaveCSS("opacity", "1");
+  await expect(next).toHaveCSS("pointer-events", "auto");
+  await viewport.focus();
   await showToolbar(page);
+  const bar = await page
+    .getByRole("toolbar", { name: "阅读工具" })
+    .boundingBox();
+  const banner = await hint.boundingBox();
+  expect(bar!.y - banner!.y - banner!.height).toBeCloseTo(8, 0);
+  expect(await viewport.evaluate((element) => element.scrollTop)).toBe(
+    bottomBefore,
+  );
   await mkdir("visual-evidence", { recursive: true });
   await page.screenshot({
     path: "visual-evidence/reader-short-pages-minimum-zoom.png",
@@ -1055,4 +1081,89 @@ test("online reading only downloads after an explicit click and preserves the re
     ),
   ).toEqual(["102"]);
   await expect(page.getByLabel("当前页码")).toHaveText("2 / 10000");
+});
+
+test("visible large pages can be selected under cache pressure", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 800, height: 1200 });
+  await page.evaluate(() => {
+    Object.assign(window.readerTest, {
+      firstChapterPages: 2,
+      imageWidth: 5200,
+      imageHeight: 2600,
+    });
+  });
+  await openLibrary(page, 2);
+  const reader = page.getByTestId("reader-viewport");
+  const button = reader.getByRole("button", { name: /显示第 \d+ 页/ });
+  await expect(button).toHaveCount(1);
+  const index = await button
+    .locator("xpath=../..")
+    .getAttribute("data-reader-page");
+  await button.click();
+  await expect(
+    reader.locator(`[data-reader-page="${index}"] img`),
+  ).toBeVisible();
+  await expect(button).toHaveCount(1);
+  await expect(reader.getByText(/正在读取第/)).toHaveCount(0);
+});
+
+test("direct page entry and Home/End reach the whole chapter without saving partial input", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    window.readerTest.firstChapterPages = 50000;
+  });
+  await openLibrary(page, 50000);
+  const viewport = page.getByTestId("reader-viewport"),
+    number = page.getByLabel("当前页码"),
+    input = page.getByLabel("跳转页码");
+  await viewport.focus();
+  await page.keyboard.press("g");
+  await expect(input).toBeFocused();
+  await input.fill("77");
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await expect(input).toBeFocused();
+  await input.press("End");
+  await expect(input).toHaveValue("77");
+  await viewport.focus();
+  await expect(number).toHaveText("1 / 50000");
+  await expect(number).toHaveAccessibleDescription(/第 1 页，共 50000 页/);
+  await page.keyboard.press("g");
+  for (const value of ["0", "50001", "2.3", "1e2"]) {
+    await input.fill(value);
+    await input.press("Enter");
+    await expect(input).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByRole("alert")).toContainText("1 至 50000");
+  }
+  await input.press("Escape");
+  await expect(viewport).toBeFocused();
+  await expect(number).toHaveText("1 / 50000");
+  await showToolbar(page);
+  await number.click();
+  await input.fill("３１２３４");
+  await input.press("Enter");
+  await expect(number).toHaveText("31234 / 50000");
+  await expect(page.locator('[data-reader-page="31234"] img')).toBeInViewport();
+  await expect
+    .poll(() => page.evaluate(() => window.readerTest.saved?.pageIndex))
+    .toBe(31233);
+  await viewport.press("End");
+  await expect(number).toHaveText("50000 / 50000");
+  await viewport.press("Home");
+  await expect(number).toHaveText("1 / 50000");
+  await showToolbar(page);
+  await page.getByLabel("阅读模式").selectOption("single");
+  await viewport.focus();
+  await page.keyboard.press("g");
+  await input.fill("88");
+  await input.press("Enter");
+  await expect(number).toHaveText("88 / 50000");
+  await viewport.press("ArrowRight");
+  await expect(number).toHaveText("89 / 50000");
+  await showToolbar(page);
+  await page.getByLabel("阅读模式").selectOption("vertical");
+  await expect(page.locator('[data-reader-page="89"] img')).toBeInViewport();
+  await expect(number).toHaveText("89 / 50000");
 });

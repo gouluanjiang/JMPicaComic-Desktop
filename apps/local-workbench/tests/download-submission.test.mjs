@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   DownloadController,
   DownloadError,
-  downloadActionState,
+  createDownloadFeedback,
   validateDownloadSnapshot,
 } from "../src/download-runtime.ts";
 import { downloadInputWorkId } from "../src/download-input.ts";
@@ -117,7 +117,10 @@ test("rapid different clicks are serialized instead of lost, and each click has 
   const first = f.controller.enqueueSelection(contexts, [input(1)]);
   const second = f.controller.enqueueSelection(contexts, [input(2)]);
   assert.equal(
-    downloadActionState(f.controller.getState(), "JM", "2").label,
+    createDownloadFeedback(f.controller.getState())({
+      source: "JM",
+      workId: "2",
+    }).label,
     "正在加入…",
   );
   gate.resolve();
@@ -131,7 +134,10 @@ test("rapid different clicks are serialized instead of lost, and each click has 
   ]);
   assert.deepEqual(f.controller.getState().submittingKeys, []);
   assert.equal(
-    downloadActionState(f.controller.getState(), "JM", "1").label,
+    createDownloadFeedback(f.controller.getState())({
+      source: "JM",
+      workId: "1",
+    }).label,
     "已排队",
   );
   assert.equal(f.controller.getState().plan, null);
@@ -150,7 +156,10 @@ test("failed and paused works use revision-bound retry/resume and retain progres
   ]);
   await f.controller.read(false);
   assert.equal(
-    downloadActionState(f.controller.getState(), "JM", "1").label,
+    createDownloadFeedback(f.controller.getState())({
+      source: "JM",
+      workId: "1",
+    }).label,
     "重试下载",
   );
   const result = await f.controller.enqueueSelection(contexts, [

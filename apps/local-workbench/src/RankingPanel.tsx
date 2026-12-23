@@ -3,10 +3,22 @@ import { AuthorLinks } from "./AuthorLinks.tsx";
 import { FloatingSelection } from "./FloatingSelection.tsx";
 import { useBrowseSession } from "./useBrowseSession.ts";
 import { DownloadWorkButton } from "./DownloadWorkButton.tsx";
-import { isContentHidden, rememberContentWork } from "./content-filter.ts";
+import {
+  getContentFilterRevision,
+  isContentHidden,
+  rememberContentWork,
+  subscribeContentFilter,
+} from "./content-filter.ts";
+import { useSourceList } from "./useSourceList.ts";
 import type { SourceGridHandle } from "./VirtualSourceGrid.tsx";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useReaderAccess, sourceReaderRequest } from "./reader-access.tsx";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { sourceReaderRequest } from "./reader-access.tsx";
 import type { ReactNode } from "react";
 import type {
   AccountSummary,
@@ -23,13 +35,12 @@ import { downloadSelectionLimit } from "./download-types.ts";
 import {
   createInventoryMatcher,
   inventoryFilterLabels,
-  inventoryFilterMatches,
   inventoryLabel,
   inventoryScopeNote,
 } from "./inventory-model.ts";
 import type { InventoryFilter } from "./inventory-model.ts";
 import { sourceErrorMessage } from "./source-runtime.ts";
-import { SourceCover } from "./SourceWorkbench.tsx";
+import { SourceCover } from "./SourceCover.tsx";
 import { SourceLanguageBadge } from "./SourceLanguageBadge.tsx";
 import { VirtualSourceGrid } from "./VirtualSourceGrid.tsx";
 import { SourceIssues } from "./SourceIssues.tsx";
@@ -200,34 +211,19 @@ export function RankingPanel({
     () => createInventoryMatcher(library, inventorySnapshot, inventoryReady),
     [library, inventorySnapshot, inventoryReady],
   );
-  const terms = query.normalize("NFKC").toLocaleLowerCase().trim();
-  const searched = (data?.page.items ?? [])
-    .filter((work) => !isContentHidden(work))
-    .filter((work) =>
-      [work.title, ...work.authors]
-        .join(" ")
-        .normalize("NFKC")
-        .toLocaleLowerCase()
-        .includes(terms),
-    );
+  const contentRevision = useSyncExternalStore(
+    subscribeContentFilter,
+    getContentFilterRevision,
+  );
+  const eligible = useMemo(
+    () => (data?.page.items ?? []).filter((work) => !isContentHidden(work)),
+    [data?.page.items, contentRevision],
+  );
   useEffect(() => {
     data?.page.items.forEach(rememberContentWork);
   }, [data?.page.items]);
-  const visible = searched.filter((work) =>
-    inventoryFilterMatches(inventory(work), filter),
-  );
-  const counts = Object.fromEntries(
-    (Object.keys(inventoryFilterLabels) as InventoryFilter[]).map((value) => [
-      value,
-      searched.filter((work) => inventoryFilterMatches(inventory(work), value))
-        .length,
-    ]),
-  );
-  const selected = visible.filter(
-    (work) =>
-      selection.includes(sourceWorkKey(work)) &&
-      inventory(work).kind !== "owned",
-  );
+  const { visible, selectable, selected, counts, selectionKeys, itemKeys } =
+    useSourceList(eligible, query, filter, inventory, selection);
   const complete = !error && !busy && data?.page.hasMore === false;
   useBrowseSession({
     scope: JSON.stringify(["ranking", key, query, filter]),
@@ -235,7 +231,7 @@ export function RankingPanel({
     active,
     root,
     grid,
-    itemKeys: visible.map(sourceWorkKey),
+    itemKeys,
   });
   return (
     <section
@@ -393,13 +389,7 @@ export function RankingPanel({
           >
             <button
               disabled={!complete}
-              onClick={() =>
-                setSelection(
-                  visible
-                    .filter((work) => inventory(work).kind !== "owned")
-                    .map(sourceWorkKey),
-                )
-              }
+              onClick={() => setSelection(selectable.map(sourceWorkKey))}
             >
               全选当前范围
             </button>
@@ -422,7 +412,7 @@ export function RankingPanel({
                     request={sourceReaderRequest(scope, work)}
                     onDetails={() => onOpen(work)}
                     selectionMode={selectionMode}
-                    selected={selection.includes(sourceWorkKey(work))}
+                    selected={selectionKeys.has(sourceWorkKey(work))}
                     onToggleSelection={() => {
                       if (inventory(work).kind !== "owned")
                         setSelection((old) =>
@@ -443,7 +433,7 @@ export function RankingPanel({
                     <input
                       type="checkbox"
                       aria-label={"选择 " + work.title}
-                      checked={selection.includes(sourceWorkKey(work))}
+                      checked={selectionKeys.has(sourceWorkKey(work))}
                       disabled={inventory(work).kind === "owned"}
                       onChange={(event) =>
                         setSelection((previous) =>

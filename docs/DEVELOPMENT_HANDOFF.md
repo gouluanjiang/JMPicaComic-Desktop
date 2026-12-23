@@ -1,5 +1,13 @@
 # Current development handoff
 
+## 1.5.0 Windows release preparation (2026-12-23)
+
+Includes the ASMR downloads already on main (#77), reader page navigation,
+library and queue improvements. See [release notes](RELEASE_NOTES_1.5.0.md).
+Manual install only until the offline maintainer signs the exact installer
+per [UPDATER_RELEASE.md](UPDATER_RELEASE.md). Keep the last signed release
+as GitHub Latest until a matching signed manifest is available.
+
 ## 1.4.2 release preparation (2026-12-08)
 
 Published 2026-12-08 (UTC 12:52), tag `v1.4.2` on `eb252a5`; built from the

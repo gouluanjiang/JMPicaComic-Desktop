@@ -62,6 +62,18 @@
 .native-downloads .task-card {
   align-items: flex-start;
 }
+/* Keep the tail fully laid out. A jump to the end must not stop short
+   while the browser replaces estimated heights with taller error rows. */
+.native-downloads .task-list > .task-card:nth-last-child(n + 25) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 134px;
+}
+.native-downloads .task-list > .task-complete:nth-last-child(n + 25) {
+  contain-intrinsic-block-size: auto 113px;
+}
+.native-downloads .task-list > .task-error:nth-last-child(n + 25) {
+  contain-intrinsic-block-size: auto 211px;
+}
 .download-task-icon {
   flex: 0 0 74px;
   min-height: 105px;

@@ -1,3 +1,4 @@
+import { summarizeRanges } from "./completion-ranges.ts";
 import { CoverInteraction } from "./reader-access.tsx";
 import { AuthorLinks } from "./AuthorLinks.tsx";
 import { FloatingSelection } from "./FloatingSelection.tsx";
@@ -24,7 +25,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useReaderAccess, sourceReaderRequest } from "./reader-access.tsx";
+import { sourceReaderRequest } from "./reader-access.tsx";
 import type {
   AccountSummary,
   SourceAdapter,
@@ -49,18 +50,17 @@ import {
   completionReadFailure,
   createCompletionAdapter,
   unfinishedRangeMessage,
-  authorCatalogAt,
 } from "./completion-runtime.ts";
 import type { CompletionReadFailure } from "./completion-runtime.ts";
 import {
   createInventoryMatcher,
   inventoryFilterLabels,
-  inventoryFilterMatches,
+  filterInventory,
   inventoryLabel,
   inventoryScopeNote,
 } from "./inventory-model.ts";
 import type { InventoryFilter } from "./inventory-model.ts";
-import { SourceCover } from "./SourceWorkbench.tsx";
+import { SourceCover } from "./SourceCover.tsx";
 import { SourceLanguageBadge } from "./SourceLanguageBadge.tsx";
 import { VirtualSourceGrid } from "./VirtualSourceGrid.tsx";
 import { createAuthorSearchAdapter } from "./author-search.ts";
@@ -136,7 +136,6 @@ export function CompletionPanel({
   onOpenWork,
   onDownload,
   onDownloadMany,
-  downloadBusy = false,
   onOpenLibrary,
   onOpenAccounts,
 }: CompletionPanelProps) {
@@ -610,48 +609,39 @@ export function CompletionPanel({
     view.records.forEach((record) => rememberContentWork(record.work));
     if (mode === "updates") rememberAuthorCatalog(view);
   }, [view?.records, view?.authorPolicies, scopeKey, mode]);
-  const authors = view?.followedAuthors ?? [
-    ...new Set(view?.authors.map((range) => range.author) ?? []),
-  ];
-  const ranges = (view?.authors ?? []).filter(
-    (range) =>
-      (!author || range.author === author) &&
-      (source === "all" || range.source === source),
+  const authors = useMemo(
+    () =>
+      view?.followedAuthors ?? [
+        ...new Set(view?.authors.map((range) => range.author) ?? []),
+      ],
+    [view?.followedAuthors, view?.authors],
   );
-  // The source display filter does not change which sources a check covers.
-  const pendingScopes = (view?.authors ?? []).filter(
-    (range) =>
-      (!author || range.author === author) && range.state !== "complete",
-  ).length;
-  const complete =
-    !running &&
-    !actionError &&
-    !readFailure &&
-    !view?.observationErrorCode &&
-    ranges.length > 0 &&
-    ranges.every((range) => range.state === "complete");
-  const includesIncremental =
-    mode === "updates" &&
-    ranges.some((range) => range.lastCheckMode === "incremental");
-  const issueCount = ranges.reduce(
-    (sum, range) => sum + (range.issueCount ?? 0),
-    0,
+  const {
+    ranges,
+    pendingScopes,
+    issueCount,
+    catalogScopes,
+    lastCheck,
+    lastFullCheck,
+    allComplete,
+    allPages,
+    incremental,
+  } = useMemo(
+    () =>
+      summarizeRanges(
+        view?.authors ?? [],
+        view?.authorPolicies ?? [],
+        author,
+        source,
+      ),
+    [view?.authors, view?.authorPolicies, author, source],
   );
-  const pagesComplete =
-    !running &&
-    !actionError &&
-    !readFailure &&
-    ranges.length > 0 &&
-    ranges.every(
-      (range) =>
-        range.pagesComplete ??
-        (range.state === "complete" && range.lastCheckMode !== "incremental"),
-    );
+  const settled = !running && !actionError && !readFailure;
+  const complete = settled && !view?.observationErrorCode && allComplete;
+  const pagesComplete = settled && allPages;
+  const includesIncremental = mode === "updates" && incremental;
   const fullRangeChecked =
     complete && !includesIncremental && !view?.historicalReadError;
-  const catalogScopes = ranges.filter(
-    (range) => authorCatalogAt(range, view?.authorPolicies) !== null,
-  ).length;
   const terms = query.normalize("NFKC").toLocaleLowerCase().trim();
   const scopedRecords = useMemo(
     () =>
@@ -728,26 +718,16 @@ export function CompletionPanel({
         : matchingRecords,
     [matchingRecords, onlyNewVisible, markerSummary?.id],
   );
-  const { counts, visible, selectable } = useMemo(() => {
-    const counts: Record<InventoryFilter, number> = {
-      all: records.length,
-      owned: 0,
-      missing: 0,
-      unknown: 0,
-    };
-    const visible: typeof records = [],
-      selectable: typeof records = [];
-    // Progress-only replies keep this catalog reference: large membership,
-    // ownership and title-filter passes run only when their inputs change.
-    for (const record of records) {
-      const stock = inventory(record.work);
-      counts[stock.kind === "unconfigured" ? "unknown" : stock.kind]++;
-      if (!inventoryFilterMatches(stock, filter)) continue;
-      visible.push(record);
-      if (!showOther && stock.kind !== "owned") selectable.push(record);
-    }
-    return { counts, visible, selectable };
-  }, [records, inventory, filter, showOther]);
+  const { counts, visible, selectable } = useMemo(
+    () =>
+      filterInventory(
+        records,
+        (record) => inventory(record.work),
+        filter,
+        !showOther,
+      ),
+    [records, inventory, filter, showOther],
+  );
   const sortedVisible = useMemo(
     () =>
       sortByWorkDate(visible, (record) => record.work.sourceUpdatedAt, sort),
@@ -773,23 +753,16 @@ export function CompletionPanel({
     : !author && source === "all"
       ? (view?.otherRecordCount ?? 0)
       : null;
-  const selectionKeys = new Set(selection);
+  const selectionKeys = useMemo(() => new Set(selection), [selection]);
+  const itemKeys = useMemo(
+    () => sortedVisible.map((record) => sourceWorkKey(record.work)),
+    [sortedVisible],
+  );
   const selected = selection.length
     ? selectable
         .filter((record) => selectionKeys.has(sourceWorkKey(record.work)))
         .map((record) => record.work)
     : [];
-  const lastCheck = Math.max(
-    0,
-    ...ranges.map(
-      (range) =>
-        range.lastCheckedAt ?? range.lastCompleteAt ?? range.lastAttemptAt ?? 0,
-    ),
-  );
-  const lastFullCheck = Math.max(
-    0,
-    ...ranges.map((range) => authorCatalogAt(range, view?.authorPolicies) ?? 0),
-  );
   useBrowseSession({
     retainOnUnmount: !searchTabId,
     sessions: scopes,
@@ -808,7 +781,7 @@ export function CompletionPanel({
     active,
     root,
     grid,
-    itemKeys: sortedVisible.map((record) => sourceWorkKey(record.work)),
+    itemKeys,
   });
   useLayoutEffect(() => {
     if (!active || mode !== "search" || !view) return;
@@ -1536,7 +1509,7 @@ export function CompletionPanel({
                 ，{new Date(lastCheck).toLocaleString()}。
               </p>
             )}
-          {ranges.some((range) => range.state !== "complete") && (
+          {ranges.length > 0 && !allComplete && (
             <details
               className="source-notice"
               data-testid="completion-unfinished-ranges"

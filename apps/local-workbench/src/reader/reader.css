@@ -66,23 +66,15 @@
   left: 0;
   right: 0;
   bottom: 0;
-  height: 105px;
-  pointer-events: none;
-}
-.reader-toolbar-zone::after {
-  content: "";
-  pointer-events: auto;
-  position: absolute;
-  bottom: 0;
+  /* A real bottom edge receives hover. Controls extend above the edge
+     without taking any space from the chapter's scrollable viewport. */
   height: 18px;
-  left: 0;
-  right: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
 }
 .reader-toolbar {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
+  flex: none;
   padding: 14px 24px 18px;
   background: #15181eed;
   border-top: 1px solid #3c475b;
@@ -94,8 +86,8 @@
     transform 0.12s;
   pointer-events: none;
 }
-.reader-toolbar-zone.is-visible .reader-toolbar,
-.reader-toolbar:focus-within {
+.reader-toolbar-zone:hover .reader-toolbar,
+.reader-toolbar-zone:focus-within .reader-toolbar {
   opacity: 1;
   transform: none;
   pointer-events: auto;
@@ -161,15 +153,40 @@
   accent-color: #e0b75e;
   padding: 0;
 }
-.reader-toolbar-controls output {
+.reader-toolbar-controls .reader-page-number {
+  position: relative;
+  padding: 6px 3px;
+  color: inherit;
+  background: transparent;
+  border-color: transparent;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+button.reader-page-number:hover {
+  background: #2b3952;
+}
+.reader-page-number input {
+  box-sizing: border-box;
+  width: 7ch;
+  text-align: center;
+  font: inherit;
+  padding: 3px;
+  border-radius: 4px;
+  color: #fff;
+  background: #162136;
+  border: 1px solid #75829c;
+}
+.reader-page-number small {
+  display: block;
+  color: #ffce9c;
+}
+/* The hint follows the actual toolbar height, even when controls wrap.
+   Once dismissed it must not intercept clicks intended for the artwork. */
 .reader-chapter-end {
-  position: absolute;
-  bottom: 112px;
-  left: 50%;
-  transform: translateX(-50%);
+  flex: none;
+  align-self: center;
+  margin-bottom: 8px;
+  animation: reader-end-dismiss 0.15s ease 4s forwards;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -177,6 +194,16 @@
   border-radius: 8px;
   background: #161a21ed;
   font-size: 14px;
+}
+@keyframes reader-end-dismiss {
+  to {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.reader-toolbar-zone:hover .reader-chapter-end,
+.reader-toolbar-zone:focus-within .reader-chapter-end {
+  animation: none;
 }
 @media (max-width: 900px) {
   .reader-toolbar-controls {
@@ -189,14 +216,8 @@
   .reader-toolbar {
     padding: 10px;
   }
-  .reader-toolbar-zone {
-    height: 150px;
-  }
 }
 @media (max-width: 540px) {
-  .reader-toolbar-zone {
-    height: min(280px, 70vh);
-  }
   .reader-toolbar {
     max-height: min(320px, 70vh);
     overflow-y: auto;
@@ -230,7 +251,6 @@
     flex-basis: 65%;
   }
   .reader-chapter-end {
-    bottom: min(280px, 70vh);
     max-width: calc(100% - 20px);
     gap: 8px;
     padding: 8px;

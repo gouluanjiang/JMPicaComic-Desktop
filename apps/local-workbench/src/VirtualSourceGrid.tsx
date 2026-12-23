@@ -1,18 +1,15 @@
 import {
   forwardRef,
+  memo,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import type { ForwardedRef, ReactNode, Ref } from "react";
+import type { BrowseAnchor } from "./browse-session.ts";
 import { gridWindow } from "./source-grid-layout.ts";
-export interface GridAnchor {
-  key: string;
-  offset: number;
-  /** The page origin is stable even when content above the grid changes size. */
-  atTop?: boolean;
-}
+export type GridAnchor = BrowseAnchor;
 export interface SourceGridHandle {
   capture(preferred?: string): GridAnchor | null;
   restore(anchor: GridAnchor | null): void;
@@ -25,6 +22,47 @@ interface Props<T> {
   renderItem(item: T): ReactNode;
   testId?: string;
 }
+// Scrolling usually changes just one edge of the window. Keep the other
+// rows mounted and skip their render callbacks until their inputs change.
+function Row<T>({
+  row,
+  columns,
+  rowHeight,
+  items,
+  itemKey,
+  renderItem,
+}: Pick<Props<T>, "items" | "itemKey" | "renderItem"> & {
+  row: number;
+  columns: number;
+  rowHeight: number;
+}) {
+  return (
+    <div
+      className="source-virtual-row"
+      data-columns={columns}
+      style={{
+        position: "absolute",
+        top: row * rowHeight,
+        left: 0,
+        right: 0,
+        display: "grid",
+        gridTemplateColumns: "repeat(" + columns + ", minmax(0,1fr))",
+        columnGap: "inherit",
+      }}
+    >
+      {items.slice(row * columns, (row + 1) * columns).map((item) => {
+        const key = itemKey(item);
+        return (
+          <div key={key} data-virtual-key={key}>
+            {renderItem(item)}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+const VirtualRow = memo(Row) as typeof Row;
+
 // About four seconds at 60 Hz, well past any real row measurement.
 const maxRestoreFrames = 240;
 function Grid<T>(
@@ -42,21 +80,30 @@ function Grid<T>(
     width: 0,
   });
   const [layout, setLayout] = useState(metrics.current);
+  const published = useRef(metrics.current);
   const current = useRef({ items, itemKey });
   current.current = { items, itemKey };
   const pending = useRef<GridAnchor | null>(null);
   const restoreFrame = useRef(0);
   const measure = useRef<() => void>(() => {});
   const measuredRows = useRef(false);
+  // A restore spans multiple animation frames. Recheck the last slot first,
+  // because filtering or reordering may have moved the key between frames.
+  const anchorIndex = useRef(-1);
+  function locate(key: string) {
+    const { items, itemKey } = current.current;
+    const i = anchorIndex.current;
+    if (i >= 0 && i < items.length && itemKey(items[i]) === key) return i;
+    anchorIndex.current = items.findIndex((item) => itemKey(item) === key);
+    return anchorIndex.current;
+  }
   function capture(preferred?: string): GridAnchor | null {
     const main = element.current?.closest("main");
     const data = current.current;
     if (!main || !element.current || !data.items.length) return null;
     const value = metrics.current;
     const relative = main.scrollTop - value.offset;
-    const preferredIndex = preferred
-      ? data.items.findIndex((item) => data.itemKey(item) === preferred)
-      : -1;
+    const preferredIndex = preferred ? locate(preferred) : -1;
     const firstRow = Math.max(
       0,
       Math.floor(Math.max(0, relative) / value.rowHeight),
@@ -76,17 +123,18 @@ function Grid<T>(
         ? Math.floor(preferredIndex / value.columns)
         : completeRow,
     );
-    const index = Math.min(data.items.length - 1, row * value.columns);
+    const index = preferredIndex >= 0 ? preferredIndex : row * value.columns;
+    if (!pending.current) anchorIndex.current = index;
     return {
-      key:
-        preferredIndex >= 0
-          ? data.itemKey(data.items[preferredIndex])
-          : data.itemKey(data.items[index]),
+      key: data.itemKey(data.items[index]),
+      index,
       offset: value.offset + row * value.rowHeight - main.scrollTop,
       atTop: main.scrollTop === 0,
     };
   }
   function restore(anchor: GridAnchor | null) {
+    // locate() validates this slot before using it, including on later frames.
+    if (anchor?.index !== undefined) anchorIndex.current = anchor.index;
     pending.current = anchor;
     cancelAnimationFrame(restoreFrame.current);
     let attempts = 0;
@@ -124,9 +172,7 @@ function Grid<T>(
       cancelRestore();
       return false;
     }
-    const index = current.current.items.findIndex(
-      (item) => current.current.itemKey(item) === anchor.key,
-    );
+    const index = anchor.atTop ? 0 : locate(anchor.key);
     if (index < 0 && !anchor.atTop) {
       cancelRestore();
       return false;
@@ -174,9 +220,46 @@ function Grid<T>(
     if (!root || !main) return;
     let frame = 0;
     const observedRows = new Set<HTMLElement>();
+    const publish = (next: typeof metrics.current) => {
+      metrics.current = next;
+      const previous = published.current;
+      const count = current.current.items.length;
+      const range = (value: typeof next) =>
+        gridWindow(
+          count,
+          value.columns,
+          value.rowHeight,
+          value.scroll - value.offset,
+          value.viewport,
+        );
+      const before = range(previous),
+        after = range(next);
+      // Commit subpixel changes when their cumulative extent matters to restore.
+      if (
+        previous.columns === next.columns &&
+        before.first === after.first &&
+        before.last === after.last &&
+        Math.abs(before.height - after.height) <= 0.5
+      )
+        return;
+      published.current = next;
+      setLayout(next);
+    };
+    let needsMeasure = true;
     const update = () => {
       frame = 0;
       if (root.clientWidth === 0 || main.clientHeight === 0) return;
+      // A late-wrapping header can move the grid without changing a row.
+      // Read its origin even on the fast path, but skip all row measurements.
+      const offset =
+        main.scrollTop +
+        root.getBoundingClientRect().top -
+        main.getBoundingClientRect().top;
+      if (!needsMeasure && measuredRows.current) {
+        publish({ ...metrics.current, offset, scroll: main.scrollTop });
+        return;
+      }
+      needsMeasure = false;
       const css = getComputedStyle(root);
       const columns = Math.max(
         1,
@@ -227,10 +310,6 @@ function Grid<T>(
         !pending.current
           ? capture()
           : null;
-      const offset =
-        main.scrollTop +
-        root.getBoundingClientRect().top -
-        main.getBoundingClientRect().top;
       const next = {
         columns,
         gap,
@@ -241,9 +320,7 @@ function Grid<T>(
         width,
       };
       if (resizeAnchor) {
-        const index = current.current.items.findIndex(
-          (item) => current.current.itemKey(item) === resizeAnchor.key,
-        );
+        const index = resizeAnchor.atTop ? 0 : locate(resizeAnchor.key);
         if (resizeAnchor.atTop) next.scroll = 0;
         else if (index >= 0)
           next.scroll = Math.max(
@@ -253,29 +330,15 @@ function Grid<T>(
               resizeAnchor.offset,
           );
       }
-      metrics.current = next;
-      setLayout((old) =>
-        // Subpixel stride changes can add up to a material extent difference.
-        // The restore guard must not wait for a commit this tolerance suppresses.
-        Math.abs(
-          Math.ceil(current.current.items.length / old.columns) *
-            old.rowHeight -
-            Math.ceil(current.current.items.length / next.columns) *
-              next.rowHeight,
-        ) > 0.5 ||
-        Object.keys(next).some(
-          (key) =>
-            Math.abs(
-              old[key as keyof typeof old] - next[key as keyof typeof next],
-            ) > 0.5,
-        )
-          ? next
-          : old,
-      );
+      publish(next);
       if (resizeAnchor) restore(resizeAnchor);
     };
-    const schedule = () => {
+    const scroll = () => {
       if (!frame) frame = requestAnimationFrame(update);
+    };
+    const schedule = () => {
+      needsMeasure = true;
+      scroll();
     };
     const cancelForScrollKey = (event: KeyboardEvent) => {
       if (
@@ -299,7 +362,9 @@ function Grid<T>(
     const observer = new ResizeObserver(schedule);
     observer.observe(root);
     observer.observe(main);
-    main.addEventListener("scroll", schedule, { passive: true });
+    if (root.parentElement && root.parentElement !== main)
+      observer.observe(root.parentElement);
+    main.addEventListener("scroll", scroll, { passive: true });
     // New user input takes precedence over the remaining layout-settling frames.
     main.addEventListener("wheel", cancelRestore, {
       passive: true,
@@ -329,7 +394,7 @@ function Grid<T>(
       measuredRows.current = false;
       measure.current = () => {};
       observer.disconnect();
-      main.removeEventListener("scroll", schedule);
+      main.removeEventListener("scroll", scroll);
       main.removeEventListener("wheel", cancelRestore, true);
       main.removeEventListener("touchstart", cancelRestore, true);
       main.removeEventListener("touchmove", cancelRestore, true);
@@ -363,29 +428,15 @@ function Grid<T>(
       style={{ height: range.height, position: "relative" }}
     >
       {rows.map((row) => (
-        <div
+        <VirtualRow
           key={row}
-          className="source-virtual-row"
-          data-columns={layout.columns}
-          style={{
-            position: "absolute",
-            top: row * layout.rowHeight,
-            left: 0,
-            right: 0,
-            display: "grid",
-            gridTemplateColumns:
-              "repeat(" + layout.columns + ", minmax(0,1fr))",
-            columnGap: "inherit",
-          }}
-        >
-          {items
-            .slice(row * layout.columns, (row + 1) * layout.columns)
-            .map((item) => (
-              <div key={itemKey(item)} data-virtual-key={itemKey(item)}>
-                {renderItem(item)}
-              </div>
-            ))}
-        </div>
+          row={row}
+          columns={layout.columns}
+          rowHeight={layout.rowHeight}
+          items={items}
+          itemKey={itemKey}
+          renderItem={renderItem}
+        />
       ))}
     </div>
   );

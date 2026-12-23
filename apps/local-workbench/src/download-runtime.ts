@@ -597,15 +597,26 @@ export const downloadNeedsAttention = (task: DownloadTask) =>
 export const downloadQueueFilters = ["active", "error", "downloaded"] as const;
 export type DownloadQueueFilter = (typeof downloadQueueFilters)[number];
 export function downloadQueueSummary(tasks: DownloadTask[]) {
-  return {
-    processing: tasks.filter((task) =>
-      ["downloading", "verifying", "saving"].includes(task.phase),
-    ).length,
-    waiting: tasks.filter((task) => task.phase === "queued").length,
-    paused: tasks.filter((task) => task.phase === "paused").length,
-    attention: tasks.filter(downloadNeedsAttention).length,
-    downloaded: tasks.filter(isDownloadPresent).length,
+  const summary = {
+    processing: 0,
+    waiting: 0,
+    paused: 0,
+    attention: 0,
+    downloaded: 0,
   };
+  for (const task of tasks) {
+    if (isDownloadPresent(task)) summary.downloaded++;
+    else if (downloadNeedsAttention(task)) summary.attention++;
+    else if (task.phase === "queued") summary.waiting++;
+    else if (task.phase === "paused") summary.paused++;
+    else if (
+      task.phase === "downloading" ||
+      task.phase === "verifying" ||
+      task.phase === "saving"
+    )
+      summary.processing++;
+  }
+  return summary;
 }
 export function downloadCompletedAt(task: DownloadTask): string | null {
   // Downloaded.updatedAt is written only after registration succeeds. File
@@ -672,35 +683,63 @@ export function parseDownloadInputs(input: string): string[] {
     throw new DownloadError("DOWNLOAD_BATCH_INPUT_INVALID");
   return inputs;
 }
-export const filterDownloadTasks = (
+const queueSearchText = (value: string) =>
+  value.normalize("NFKC").toLocaleLowerCase();
+
+/** Search text is computed on demand, at most once per task in this immutable
+ * snapshot. Only the displayed completion list needs sorting. */
+export function createDownloadQueueView(tasks: readonly DownloadTask[]) {
+  const labels: string[] = [];
+  return (
+    filter: string,
+    query = "",
+    source: DownloadSource | "all" = "all",
+  ) => {
+    const term = queueSearchText(query.trim());
+    const counts = { active: 0, error: 0, downloaded: 0 };
+    const visible: DownloadTask[] = [];
+    for (let i = 0; i < tasks.length; i++) {
+      const task = tasks[i];
+      if (source !== "all" && task.source !== source) continue;
+      if (term) {
+        const label = (labels[i] ??= queueSearchText(
+          [
+            task.title,
+            task.workId,
+            task.source === "Pica" ? "Pica 哔咔" : "JM",
+          ].join(" "),
+        ));
+        if (!label.includes(term)) continue;
+      }
+      const category = isDownloadPresent(task)
+        ? "downloaded"
+        : downloadNeedsAttention(task)
+          ? "error"
+          : "active";
+      counts[category]++;
+      if (
+        filter === category ||
+        filter === "all" ||
+        (filter === "history" && task.phase === "downloaded")
+      )
+        visible.push(task);
+    }
+    if (filter === "downloaded")
+      visible.sort(
+        (left, right) =>
+          right.updatedAt - left.updatedAt || left.id.localeCompare(right.id),
+      );
+    return { tasks: visible, counts };
+  };
+}
+export function filterDownloadTasks(
   tasks: DownloadTask[],
   filter: string,
   query = "",
   source: DownloadSource | "all" = "all",
-) =>
-  tasks
-    .filter(
-      (task) =>
-        (source === "all" || task.source === source) &&
-        [task.title, task.workId, sourceLabelForSearch(task.source)]
-          .join(" ")
-          .normalize("NFKC")
-          .toLocaleLowerCase()
-          .includes(query.trim().normalize("NFKC").toLocaleLowerCase()) &&
-        (filter === "all" ||
-          (filter === "history" && task.phase === "downloaded") ||
-          (filter === "downloaded" && isDownloadPresent(task)) ||
-          (filter === "error" && downloadNeedsAttention(task)) ||
-          (filter === "active" &&
-            !["error", "downloaded", "abandoned"].includes(task.phase))),
-    )
-    .sort((left, right) =>
-      filter === "downloaded"
-        ? right.updatedAt - left.updatedAt || left.id.localeCompare(right.id)
-        : 0,
-    );
-const sourceLabelForSearch = (source: DownloadSource) =>
-  source === "Pica" ? "Pica 哔咔" : "JM";
+) {
+  return createDownloadQueueView(tasks)(filter, query, source).tasks;
+}
 const activeTask = (task: DownloadTask) =>
   ["queued", "downloading", "verifying", "saving"].includes(task.phase) ||
   (["paused", "error"].includes(task.phase) &&
@@ -729,32 +768,83 @@ export interface DownloadState {
   submissionIssues: DownloadSubmissionFailure[];
   metadataProblems: DownloadMetadataProblem[];
 }
-export function downloadActionState(
-  state: Pick<DownloadState, "snapshot" | "submittingKeys">,
-  source: DownloadSource,
-  workId: string,
-  rootId?: string | null,
-): { label: string; disabled: boolean } {
-  if (state.submittingKeys.includes(downloadSubmissionKey(source, workId)))
-    return { label: "正在加入…", disabled: true };
-  const tasks = state.snapshot.tasks.filter(
-    (task) =>
-      task.source === source &&
-      task.workId === workId &&
-      (!rootId || !task.rootId || task.rootId === rootId),
+// The controller publishes immutable, validated tasks. File rechecks can
+// change localFiles without advancing the task or ledger revision.
+function sameQueueTask(a: DownloadTask, b: DownloadTask): boolean {
+  if (a === b) return true;
+  const keys = Object.keys(a) as (keyof DownloadTask)[];
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => {
+      const x = a[key],
+        y = b[key];
+      return (
+        Object.hasOwn(b, key) &&
+        (x === y ||
+          (Array.isArray(x) &&
+            Array.isArray(y) &&
+            x.length === y.length &&
+            x.every((entry, index) => entry === y[index])))
+      );
+    })
   );
-  const task =
-    tasks.find((item) => item.phase !== "downloaded") ??
-    tasks.find(isDownloadPresent);
-  if (!task) return { label: "下载到漫画库", disabled: false };
-  if (task.phase === "abandoned")
-    return { label: "请先清理已放弃记录", disabled: true };
-  if (task.phase === "error") return { label: "重试下载", disabled: false };
-  if (task.phase === "paused") return { label: "继续下载", disabled: false };
-  if (isDownloadPresent(task)) return { label: "已入库", disabled: true };
-  return {
-    label: task.phase === "queued" ? "已排队" : "下载中",
-    disabled: true,
+}
+
+/** Share equal rows for display only. The controller keeps the original
+ * snapshot, and file checks and revision-bound commands always run as usual. */
+export function createQueueSnapshotView() {
+  let raw: DownloadSnapshot | undefined,
+    view = emptyDownloads();
+  return (next: DownloadSnapshot): DownloadSnapshot => {
+    if (raw === next) return view;
+    raw = next;
+    const known = new Map(view.tasks.map((task) => [task.id, task]));
+    const rows = next.tasks.map((task) => {
+      const previous = known.get(task.id);
+      return previous && sameQueueTask(previous, task) ? previous : task;
+    });
+    const same =
+      rows.length === view.tasks.length &&
+      rows.every((task, index) => task === view.tasks[index]);
+    if (!same || next.revision !== view.revision)
+      view = { revision: next.revision, tasks: same ? view.tasks : rows };
+    return view;
+  };
+}
+
+/** Index the current root once for all source-card buttons. The first
+ * unfinished task wins over a present receipt, regardless of their order. */
+export function createDownloadFeedback(
+  state: Pick<DownloadState, "snapshot" | "submittingKeys">,
+  rootId?: string | null,
+) {
+  const submitting = new Set(state.submittingKeys);
+  const byWork = new Map<string, DownloadTask>();
+  for (const task of state.snapshot.tasks) {
+    if (rootId && task.rootId && task.rootId !== rootId) continue;
+    if (task.phase === "downloaded" && !isDownloadPresent(task)) continue;
+    const key = task.source + ":" + task.workId;
+    const prior = byWork.get(key);
+    if (!prior || (prior.phase === "downloaded" && task.phase !== "downloaded"))
+      byWork.set(key, task);
+  }
+  return ({ source, workId }: Pick<DownloadTask, "source" | "workId">) => {
+    if (
+      submitting.size &&
+      submitting.has(downloadSubmissionKey(source, workId))
+    )
+      return { label: "正在加入…", disabled: true };
+    const task = byWork.get(source + ":" + workId);
+    if (!task) return { label: "下载到漫画库", disabled: false };
+    if (task.phase === "abandoned")
+      return { label: "请先清理已放弃记录", disabled: true };
+    if (task.phase === "error") return { label: "重试下载", disabled: false };
+    if (task.phase === "paused") return { label: "继续下载", disabled: false };
+    if (isDownloadPresent(task)) return { label: "已入库", disabled: true };
+    return {
+      label: task.phase === "queued" ? "已排队" : "下载中",
+      disabled: true,
+    };
   };
 }
 /** Read polling is single-flight and never starts or resumes persisted work. */

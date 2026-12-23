@@ -1,6 +1,9 @@
 export interface BrowseAnchor {
   key: string;
   offset: number;
+  /** A hint in the full list. Always recheck the key after filtering or sorting. */
+  index?: number;
+  /** The page origin is stable even when content above the grid changes size. */
   atTop?: boolean;
 }
 
@@ -128,44 +131,46 @@ const states = new BrowseCache<unknown>(
   0,
   browseCacheLimits.stateBytes,
 );
-const positionBytes = (position: BrowsePosition) =>
-  64 +
-  (position.anchor ? textBytes(position.anchor.key) + 32 : 0) +
-  position.keys.reduce((sum, key) => sum + textBytes(key) + 16, 0);
+function anchorIndex({ index, key }: BrowseAnchor, keys: readonly string[]) {
+  return index !== undefined && keys[index] === key ? index : keys.indexOf(key);
+}
 
 /** Keep the exact anchor and its nearest neighbors, rather than retaining every
  * work ID for every typed query. If all retained neighbors disappear, return to
  * the top instead of guessing a distant old position. */
-function boundedPosition(position: BrowsePosition): BrowsePosition {
-  const keys = position.keys;
-  const anchor = position.anchor;
-  if (!anchor) return keys.length ? { ...position, keys: [] } : position;
-  const index = Math.max(0, keys.indexOf(anchor.key));
+function boundedPosition(position: BrowsePosition) {
+  const { keys, anchor } = position;
+  if (!anchor)
+    return {
+      value: keys.length ? { ...position, keys: [] } : position,
+      bytes: 64,
+    };
+  const index = Math.max(0, anchorIndex(anchor, keys));
   let start = Math.max(
     0,
     index - Math.floor((browseCacheLimits.keysPerPosition - 1) / 2),
   );
   let end = Math.min(keys.length, start + browseCacheLimits.keysPerPosition);
   start = Math.max(0, end - browseCacheLimits.keysPerPosition);
-  let bytes = 96 + textBytes(anchor.key);
+  const anchorBytes = 104 + textBytes(anchor.key);
+  let bytes = anchorBytes;
   for (let i = start; i < end; i++) bytes += textBytes(keys[i]) + 16;
   while (bytes > browseCacheLimits.bytesPerPosition && end - start > 1) {
     const remove = index - start >= end - 1 - index ? start++ : --end;
     bytes -= textBytes(keys[remove]) + 16;
   }
   if (bytes > browseCacheLimits.bytesPerPosition) {
+    const keep = anchorBytes <= browseCacheLimits.bytesPerPosition;
     return {
-      anchor:
-        textBytes(anchor.key) + 96 <= browseCacheLimits.bytesPerPosition
-          ? anchor
-          : null,
-      keys: [],
-      scroll: position.scroll,
+      value: { ...position, anchor: keep ? anchor : null, keys: [] },
+      bytes: keep ? anchorBytes : 64,
     };
   }
-  return start === 0 && end === keys.length
-    ? position
-    : { ...position, keys: keys.slice(start, end) };
+  const value =
+    start === 0 && end === keys.length
+      ? position
+      : { ...position, keys: keys.slice(start, end) };
+  return { value, bytes };
 }
 
 export function browseScope(...parts: (string | number | null)[]): string {
@@ -184,20 +189,37 @@ export function readBrowsePosition(
   );
 }
 
+// Each mounted list owns its last calculation. A scroll within the same row
+// changes the offset but not the retained neighbors or their memory charge.
+export function createBrowsePositionSaver(
+  scope: string,
+  context: CacheContext = {},
+) {
+  let source: readonly string[] | undefined;
+  let last: BrowsePosition | undefined;
+  let bytes = 0;
+  return (position: BrowsePosition): BrowsePosition => {
+    if (
+      last &&
+      source === position.keys &&
+      position.anchor?.key === last.anchor?.key
+    ) {
+      last = { ...position, keys: last.keys };
+    } else {
+      source = position.keys;
+      ({ value: last, bytes } = boundedPosition(position));
+    }
+    positions.set(scope, last, last.keys.length, bytes, context);
+    return last;
+  };
+}
+
 export function saveBrowsePosition(
   scope: string,
   position: BrowsePosition,
   context: CacheContext = {},
 ): BrowsePosition {
-  const bounded = boundedPosition(position);
-  positions.set(
-    scope,
-    bounded,
-    bounded.keys.length,
-    positionBytes(bounded),
-    context,
-  );
-  return bounded;
+  return createBrowsePositionSaver(scope, context)(position);
 }
 
 /** Release only the positions owned by a workspace that has actually closed.
@@ -228,17 +250,30 @@ export function resolveBrowseAnchor(
   position: BrowsePosition,
   keys: readonly string[],
 ): BrowseAnchor | null {
-  if (!position.anchor || !keys.length) return null;
-  const available = new Set(keys);
-  if (available.has(position.anchor.key)) return position.anchor;
-  const index = position.keys.indexOf(position.anchor.key);
+  const { anchor } = position;
+  if (!anchor || !keys.length) return null;
+  const current = anchorIndex(anchor, keys);
+  if (current >= 0)
+    return anchor.index === undefined || anchor.index === current
+      ? anchor
+      : { ...anchor, index: current };
+  const index = anchorIndex(anchor, position.keys);
   if (index < 0) return null;
+  // Removing a single item usually leaves one of its direct neighbors.
+  // Only build a lookup for a larger change, keeping the worst case linear.
+  let available: Set<string> | undefined;
+  const radius = Math.max(index, position.keys.length - 1 - index);
   // Prefer the next surviving work; if the tail disappeared, fall back backward.
-  for (let distance = 1; distance < position.keys.length; distance++) {
+  for (let distance = 1; distance <= radius; distance++) {
+    if (distance === 2) available = new Set(keys);
     for (const candidate of [index + distance, index - distance]) {
       const key = position.keys[candidate];
-      if (key !== undefined && available.has(key))
-        return { ...position.anchor, key };
+      if (key === undefined || (available && !available.has(key))) continue;
+      const next = anchorIndex({ ...anchor, key }, keys);
+      if (next >= 0)
+        return anchor.index === undefined
+          ? { ...anchor, key }
+          : { ...anchor, key, index: next };
     }
   }
   return null;

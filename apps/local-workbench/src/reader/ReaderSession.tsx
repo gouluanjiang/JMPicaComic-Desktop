@@ -52,7 +52,8 @@ export function ReaderSession({
   const [chapterAttempt, setChapterAttempt] = useState(0);
   const [mode, setMode] = useState<"vertical" | "single">("vertical");
   const [zoom, setZoom] = useState(1);
-  const [revision, setRevision] = useState(0);
+  const [, setRevision] = useState(0);
+  const [layoutVersion, setLayoutVersion] = useState(0);
   const [position, setPosition] = useState<ReaderPosition>(
     book.position?.chapterId === initialChapter.id
       ? book.position
@@ -61,14 +62,13 @@ export function ReaderSession({
   const [scrollTop, setScrollTop] = useState(0);
   const [segmentPage, setSegmentPage] = useState(position.pageIndex);
   const [viewport, setViewport] = useState({ width: 1000, height: 700 });
-  const [toolbarHover, setToolbarHover] = useState(false);
-  const [toolbarFocus, setToolbarFocus] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [notice, setNotice] = useState("");
   const [downloading, setDownloading] = useState(false);
   const [active, setActive] = useState(
     () => document.visibilityState !== "hidden" && document.hasFocus(),
   );
+  const pageButton = useRef<HTMLButtonElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const cacheRef = useRef<ReaderPageCache | null>(null);
   const ratios = useRef(new Map<number, number>());
@@ -90,21 +90,18 @@ export function ReaderSession({
   const fullscreenBusy = useRef(false);
   const fullscreenRef = useRef(false);
   const count = chapterCount?.id === chapterId ? chapterCount.count : 0;
-  const chapterIndex = book.chapters.findIndex(
-    (chapter) => chapter.id === chapterId,
-  );
   const layout = useMemo(
     // Reserve a small page slot even for tiny/zoomed-out images. At most eleven
     // pages can intersect the viewport, leaving room for the preceding page in
     // the existing twelve-page render/cache budget. Images keep their fit width.
     () =>
       pageLayout(
-        count,
+        mode === "vertical" ? count : 0,
         viewport.width * zoom,
         ratios.current,
         viewport.height / 10,
       ),
-    [count, viewport.width, viewport.height, zoom, revision],
+    [mode, count, viewport.width, viewport.height, zoom, layoutVersion],
   );
   const segment = useMemo(
     () => pageSegment(layout, segmentPage),
@@ -241,6 +238,7 @@ export function ReaderSession({
             }
           }
         if (changed) {
+          setLayoutVersion((n) => n + 1);
           pendingAnchor.current = anchor;
           setSegmentPage(anchor.pageIndex);
         }
@@ -327,21 +325,21 @@ export function ReaderSession({
         )
       : [position.pageIndex]
     : [];
-  const visibleKey = visible.join(",");
+  const viewed =
+    active || mode === "single"
+      ? visible
+      : visible.filter(
+          (index) =>
+            layout.tops[index] + layout.heights[index] > logicalTop &&
+            layout.tops[index] < logicalTop + viewport.height,
+        );
+  const viewedKey = viewed.join(",");
   useEffect(() => {
     if (!count) return;
-    const viewed =
-      active || mode === "single"
-        ? visible
-        : visible.filter(
-            (index) =>
-              layout.tops[index] + layout.heights[index] > logicalTop &&
-              layout.tops[index] < logicalTop + viewport.height,
-          );
     cacheRef.current?.request(
       readerRequestedPages(displayedPage, count, viewed, active),
     );
-  }, [chapterId, count, displayedPage, visibleKey, mode, active]);
+  }, [chapterId, count, displayedPage, viewedKey, mode, active]);
 
   const changeChapter = (id: string) => {
     if (closing || id === chapterId) return;
@@ -431,7 +429,7 @@ export function ReaderSession({
     ).some((node) => !node.classList.contains("comic-reader"));
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (hasOtherDialog()) return;
+      if (event.isComposing || hasOtherDialog()) return;
       if (event.key === "F11") {
         event.preventDefault();
         void toggleFullscreen();
@@ -444,7 +442,12 @@ export function ReaderSession({
           "button,input,select,textarea,a,[contenteditable='true']",
         );
       if (event.key === "Escape") {
-        if (target instanceof HTMLSelectElement) return;
+        if (
+          target instanceof HTMLSelectElement ||
+          (target instanceof HTMLInputElement &&
+            target.hasAttribute("data-reader-jump"))
+        )
+          return;
         event.preventDefault();
         if (fullscreenRef.current) void toggleFullscreen();
         else onClose();
@@ -472,17 +475,37 @@ export function ReaderSession({
         event.ctrlKey ||
         event.altKey ||
         event.metaKey ||
-        mode !== "single"
+        closing ||
+        !count
       )
         return;
-      if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      if (event.key.toLowerCase() === "g") {
+        event.preventDefault();
+        pageButton.current?.click();
+      } else if (event.key === "Home" || event.key === "End") {
+        // Native scrolling would stop at the edge of the current virtual band.
+        event.preventDefault();
+        jump(event.key === "Home" ? 0 : count - 1);
+      } else if (
+        mode === "single" &&
+        (event.key === "ArrowRight" || event.key === "ArrowLeft")
+      ) {
         event.preventDefault();
         jump(position.pageIndex + (event.key === "ArrowRight" ? 1 : -1));
       }
     };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-  }, [mode, position.pageIndex, count, fullscreen, onClose]);
+  }, [
+    mode,
+    position.pageIndex,
+    count,
+    fullscreen,
+    onClose,
+    closing,
+    segment,
+    chapterId,
+  ]);
   useEffect(() => {
     const element = viewportRef.current;
     if (!element) return;
@@ -676,23 +699,8 @@ export function ReaderSession({
           </div>
         )}
       </div>
-      {atEnd && (
-        <div className="reader-chapter-end" role="status">
-          <span>
-            {chapterIndex === book.chapters.length - 1
-              ? "本书已到最后一页"
-              : "本章已到最后一页"}
-          </span>
-          {chapterIndex < book.chapters.length - 1 && (
-            <button
-              onClick={() => changeChapter(book.chapters[chapterIndex + 1].id)}
-            >
-              下一章
-            </button>
-          )}
-        </div>
-      )}
       <ReaderToolbar
+        atEnd={atEnd}
         title={book.title}
         chapters={book.chapters}
         chapterId={chapterId}
@@ -701,16 +709,17 @@ export function ReaderSession({
         pageIndex={displayedPage}
         zoom={zoom}
         notice={notice || windowControls?.notice || ""}
-        visible={toolbarHover || toolbarFocus}
         closing={closing}
         downloading={downloading}
         fullscreen={fullscreen}
-        onHover={setToolbarHover}
-        onFocusChange={setToolbarFocus}
         onClose={onClose}
         onModeChange={changeMode}
         onChapterChange={changeChapter}
         onJump={jump}
+        pageButton={pageButton}
+        onReturnToPage={() =>
+          viewportRef.current?.focus({ preventScroll: true })
+        }
         onResetZoom={() => {
           if (zoom !== 1) {
             pendingAnchor.current = capturePosition();
