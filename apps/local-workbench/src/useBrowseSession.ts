@@ -11,7 +11,7 @@ import {
   readBrowsePosition,
   readBrowseState,
   resolveBrowseAnchor,
-  saveBrowsePosition,
+  createBrowsePositionSaver,
   saveBrowseState,
   forgetBrowseOwner,
   browseSessionKeys,
@@ -133,6 +133,10 @@ export function useBrowseSession({
           }
         : null;
     };
+    const save = createBrowsePositionSaver(scope, {
+      owner: owner.current,
+      sessions: sessionKeys,
+    });
     const remember = () => {
       if (
         restoring.current ||
@@ -148,10 +152,7 @@ export function useBrowseSession({
         keys: live.current.itemKeys,
         scroll: main.scrollTop,
       };
-      last.current = saveBrowsePosition(scope, next, {
-        owner: owner.current,
-        sessions: sessionKeys,
-      });
+      last.current = save(next);
     };
     capture.current = remember;
     const schedule = () => {
@@ -221,11 +222,7 @@ export function useBrowseSession({
       restoring.current = false;
       waitingForItems.current = false;
       // Last visible snapshot survives unmount and hidden/detail transitions.
-      if (last.current)
-        saveBrowsePosition(scope, last.current, {
-          owner: owner.current,
-          sessions: sessionKeys,
-        });
+      if (last.current) save(last.current);
       capture.current = () => {};
       restore.current = () => {};
       main.removeEventListener("scroll", schedule);

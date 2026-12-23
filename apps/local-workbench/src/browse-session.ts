@@ -184,20 +184,38 @@ export function readBrowsePosition(
   );
 }
 
+// Each mounted list owns its last calculation. A scroll within the same row
+// changes the offset but not the retained neighbors or their memory charge.
+export function createBrowsePositionSaver(
+  scope: string,
+  context: CacheContext = {},
+) {
+  let source: readonly string[] | undefined;
+  let last: BrowsePosition | undefined;
+  let bytes = 0;
+  return (position: BrowsePosition): BrowsePosition => {
+    if (
+      last &&
+      source === position.keys &&
+      position.anchor?.key === last.anchor?.key
+    ) {
+      last = { ...position, keys: last.keys };
+    } else {
+      source = position.keys;
+      last = boundedPosition(position);
+      bytes = positionBytes(last);
+    }
+    positions.set(scope, last, last.keys.length, bytes, context);
+    return last;
+  };
+}
+
 export function saveBrowsePosition(
   scope: string,
   position: BrowsePosition,
   context: CacheContext = {},
 ): BrowsePosition {
-  const bounded = boundedPosition(position);
-  positions.set(
-    scope,
-    bounded,
-    bounded.keys.length,
-    positionBytes(bounded),
-    context,
-  );
-  return bounded;
+  return createBrowsePositionSaver(scope, context)(position);
 }
 
 /** Release only the positions owned by a workspace that has actually closed.
@@ -229,10 +247,10 @@ export function resolveBrowseAnchor(
   keys: readonly string[],
 ): BrowseAnchor | null {
   if (!position.anchor || !keys.length) return null;
-  const available = new Set(keys);
-  if (available.has(position.anchor.key)) return position.anchor;
+  if (keys.includes(position.anchor.key)) return position.anchor;
   const index = position.keys.indexOf(position.anchor.key);
   if (index < 0) return null;
+  const available = new Set(keys);
   // Prefer the next surviving work; if the tail disappeared, fall back backward.
   for (let distance = 1; distance < position.keys.length; distance++) {
     for (const candidate of [index + distance, index - distance]) {

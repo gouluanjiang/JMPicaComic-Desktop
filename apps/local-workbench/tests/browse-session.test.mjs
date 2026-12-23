@@ -296,3 +296,31 @@ test("runtime filter states have entry and byte limits and oversized values are 
       cache.browseCacheLimits.positionBytes,
   );
 });
+
+test("scroll offsets reuse bounded neighbors only within the same list and anchor", async () => {
+  const cache = await freshCache();
+  const keys = Array.from({ length: 16000 }, (_, i) =>
+    String(i).padStart(64, "0"),
+  );
+  const owner = Symbol(),
+    save = cache.createBrowsePositionSaver("test", { owner });
+  const initial = save(positionFor(keys, 8000));
+  const charge = cache.browseCacheUsage().positions;
+  const adjusted = save({
+    keys,
+    scroll: 910,
+    anchor: { key: keys[8000], offset: 33 },
+  });
+  assert.equal(adjusted.keys, initial.keys);
+  assert.equal(cache.readBrowsePosition("test").anchor.offset, 33);
+  assert.equal(cache.readBrowsePosition("test").scroll, 910);
+  assert.deepEqual(cache.browseCacheUsage().positions, charge);
+  const next = save(positionFor(keys, 14000));
+  assert.notEqual(next.keys, initial.keys);
+  assert.ok(next.keys.includes(keys[14000]));
+  const reshuffled = save(positionFor([keys[14000], keys[5]]));
+  assert.deepEqual(reshuffled.keys, [keys[14000], keys[5]]);
+  assert.equal(cache.resolveBrowseAnchor(reshuffled, [keys[5]]).key, keys[5]);
+  cache.forgetBrowseOwner(owner);
+  assert.equal(cache.readBrowsePosition("test"), undefined);
+});
