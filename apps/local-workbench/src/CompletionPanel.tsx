@@ -55,7 +55,7 @@ import type { CompletionReadFailure } from "./completion-runtime.ts";
 import {
   createInventoryMatcher,
   inventoryFilterLabels,
-  inventoryFilterMatches,
+  filterInventory,
   inventoryLabel,
   inventoryScopeNote,
 } from "./inventory-model.ts";
@@ -718,26 +718,16 @@ export function CompletionPanel({
         : matchingRecords,
     [matchingRecords, onlyNewVisible, markerSummary?.id],
   );
-  const { counts, visible, selectable } = useMemo(() => {
-    const counts: Record<InventoryFilter, number> = {
-      all: records.length,
-      owned: 0,
-      missing: 0,
-      unknown: 0,
-    };
-    const visible: typeof records = [],
-      selectable: typeof records = [];
-    // Progress-only replies keep this catalog reference: large membership,
-    // ownership and title-filter passes run only when their inputs change.
-    for (const record of records) {
-      const stock = inventory(record.work);
-      counts[stock.kind === "unconfigured" ? "unknown" : stock.kind]++;
-      if (!inventoryFilterMatches(stock, filter)) continue;
-      visible.push(record);
-      if (!showOther && stock.kind !== "owned") selectable.push(record);
-    }
-    return { counts, visible, selectable };
-  }, [records, inventory, filter, showOther]);
+  const { counts, visible, selectable } = useMemo(
+    () =>
+      filterInventory(
+        records,
+        (record) => inventory(record.work),
+        filter,
+        !showOther,
+      ),
+    [records, inventory, filter, showOther],
+  );
   const sortedVisible = useMemo(
     () =>
       sortByWorkDate(visible, (record) => record.work.sourceUpdatedAt, sort),
@@ -763,7 +753,11 @@ export function CompletionPanel({
     : !author && source === "all"
       ? (view?.otherRecordCount ?? 0)
       : null;
-  const selectionKeys = new Set(selection);
+  const selectionKeys = useMemo(() => new Set(selection), [selection]);
+  const itemKeys = useMemo(
+    () => sortedVisible.map((record) => sourceWorkKey(record.work)),
+    [sortedVisible],
+  );
   const selected = selection.length
     ? selectable
         .filter((record) => selectionKeys.has(sourceWorkKey(record.work)))
@@ -787,7 +781,7 @@ export function CompletionPanel({
     active,
     root,
     grid,
-    itemKeys: sortedVisible.map((record) => sourceWorkKey(record.work)),
+    itemKeys,
   });
   useLayoutEffect(() => {
     if (!active || mode !== "search" || !view) return;

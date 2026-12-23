@@ -96,6 +96,7 @@ const SpecialFollowsPanel = dormantWhileHidden(SpecialFollowsPage);
 const ViewingHistoryPanel = dormantWhileHidden(ViewingHistoryPage);
 // Its props are all plain values, so it re-renders only when they change.
 const AsmrWorkspace = memo(AsmrWorkspacePage);
+import { historyLibraryItem } from "./history-covers.ts";
 import type { HistoryIdentity } from "./history-runtime.ts";
 import {
   SpecialFollowsContext,
@@ -725,19 +726,14 @@ export default function App() {
       openSourceWork(identity);
       return;
     }
-    if (
-      library.snapshot.rootId !== identity.rootId ||
-      !library.snapshot.items.some((item) => item.id === identity.entryId)
-    ) {
+    const item = historyLibraryItem(identity, library.snapshot);
+    if (!item) {
       setNotice(
         "这条历史对应的文件暂时未在当前漫画库找到，请核对目录；历史和阅读进度保留。",
       );
       return;
     }
-    if (
-      library.snapshot.items.find((item) => item.id === identity.entryId)
-        ?.errorCode === "LIBRARY_RECYCLED"
-    ) {
+    if (item.errorCode === "LIBRARY_RECYCLED") {
       setNotice(
         "文件已移到回收站。恢复文件并重新读取漫画库后可以继续阅读；历史和阅读进度保留。",
       );

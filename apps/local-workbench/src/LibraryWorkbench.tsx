@@ -37,7 +37,11 @@ import type {
   LibraryCoverLease,
   LibraryCoverResult,
 } from "./library-cover-cache.ts";
-import { libraryItemStatus, readableLibraryItem } from "./inventory-model.ts";
+import {
+  findLibraryItem,
+  libraryItemStatus,
+  readableLibraryItem,
+} from "./inventory-model.ts";
 import type { SourceWork } from "./source-types.ts";
 import type { SourceGridHandle, GridAnchor } from "./VirtualSourceGrid.tsx";
 import { VirtualSourceGrid } from "./VirtualSourceGrid.tsx";
@@ -650,7 +654,7 @@ export function LibraryWorkbench({
       ),
     [searched, sort, filter, inventoryFailed],
   );
-  const detail = visibleItems.find((item) => item.id === detailId);
+  const detail = detailId ? findLibraryItem(visibleItems, detailId) : undefined;
   const itemKeys = useMemo(() => items.map((item) => item.id), [items]);
   useBrowseSession({
     scope: browseScope("library", library.snapshot.rootId, query, filter, sort),
@@ -677,9 +681,9 @@ export function LibraryWorkbench({
   useEffect(() => {
     if ((!externalWork && !externalEntryId) || requestKey === 0) return;
     setFilter("all");
-    const exact = library.snapshot.items.find(
-      (item) => item.id === externalEntryId,
-    );
+    const exact = externalEntryId
+      ? findLibraryItem(library.snapshot.items, externalEntryId)
+      : undefined;
     setDetailId(exact?.id ?? null);
     if (exact && library.snapshot.rootId)
       recordLibraryVisit({

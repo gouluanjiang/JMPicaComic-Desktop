@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useViewingHistory } from "./useViewingHistory.ts";
 import type { HistoryIdentity } from "./history-runtime.ts";
 import type { LibraryAdapter, LibrarySnapshot } from "./library-types.ts";
@@ -44,20 +50,29 @@ export function ViewingHistoryPanel({
   useEffect(() => {
     if (active) void history.refresh();
   }, [active, history.refresh]);
-  useSyncExternalStore(
+  const contentRevision = useSyncExternalStore(
     subscribeContentFilter,
     getContentFilterRevision,
     getContentFilterRevision,
   );
-  const entries =
-    history.snapshot?.entries.filter((entry) =>
-      historyEntryVisible(entry.identity, librarySnapshot),
-    ) ?? [];
+  const entries = useMemo(
+    () =>
+      active
+        ? (history.snapshot?.entries.filter((entry) =>
+            historyEntryVisible(entry.identity, librarySnapshot),
+          ) ?? [])
+        : [],
+    [active, history.snapshot?.entries, librarySnapshot, contentRevision],
+  );
+  const itemKeys = useMemo(
+    () => entries.map((entry) => historyIdentityKey(entry.identity)),
+    [entries],
+  );
   useBrowseSession({
     scope: "viewing-history",
     active,
     root,
-    itemKeys: entries.map((entry) => historyIdentityKey(entry.identity)),
+    itemKeys,
   });
   if (!active) return null;
   return (
@@ -135,9 +150,9 @@ export function ViewingHistoryPanel({
         <p>{history.snapshot ? "暂无浏览记录。" : "正在读取浏览历史…"}</p>
       )}
       <ol className="viewing-history-list">
-        {entries.map((entry) => {
+        {entries.map((entry, index) => {
           const cover = historyCoverTarget(entry, accounts, librarySnapshot);
-          const key = historyIdentityKey(entry.identity);
+          const key = itemKeys[index];
           return (
             <li key={key} data-browse-key={key}>
               <div

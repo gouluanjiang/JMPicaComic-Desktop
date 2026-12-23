@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createInventoryMatcher } from "../src/inventory-model.ts";
+import {
+  createInventoryMatcher,
+  filterInventory,
+} from "../src/inventory-model.ts";
 import {
   LibraryController,
   createLibraryAdapter,
@@ -159,4 +162,89 @@ test("failed mapping does not start a scan or discard existing entries", async (
   assert.match(controller.getState().error, /不一致/);
   assert.deepEqual(calls, ["library_read", "library_import_paths"]);
   controller.dispose();
+});
+
+test("one inventory pass keeps uncertainty, selection order and counts independent of the current filter", () => {
+  const records = [
+    "missing",
+    "unknown",
+    "owned",
+    "unconfigured",
+    "owned",
+    "missing",
+  ];
+  const filters = {
+    all: records,
+    owned: ["owned", "owned"],
+    missing: ["missing", "missing"],
+    unknown: ["unknown", "unconfigured"],
+  };
+  for (const [filter, expected] of Object.entries(filters)) {
+    let calls = 0;
+    const { counts, visible, selectable } = filterInventory(
+      records,
+      (kind) => {
+        calls++;
+        return { kind, items: [] };
+      },
+      filter,
+    );
+    assert.equal(calls, records.length);
+    assert.deepEqual(counts, { all: 6, owned: 2, missing: 2, unknown: 2 });
+    assert.deepEqual(visible, expected);
+    assert.deepEqual(
+      selectable,
+      expected.filter((kind) => kind !== "owned"),
+    );
+  }
+  assert.deepEqual(
+    filterInventory(records, (kind) => ({ kind, items: [] }), "all", false)
+      .selectable,
+    [],
+  );
+});
+
+test("panels reuse immutable library indexes and reject stale evidence after refresh or directory change", () => {
+  let itemReads = 0,
+    downloadReads = 0;
+  const files = snapshot([
+    {
+      ...item,
+      get id() {
+        itemReads++;
+        return entryId;
+      },
+    },
+  ]);
+  const downloads = receipt();
+  downloads.items = [
+    {
+      ...downloads.items[0],
+      get workId() {
+        downloadReads++;
+        return "123";
+      },
+    },
+  ];
+  for (let i = 0; i < 5; i++) {
+    assert.equal(createInventoryMatcher(files, downloads)(work).kind, "owned");
+  }
+  assert.equal(itemReads, 1);
+  assert.equal(downloadReads, 1);
+  const recycled = snapshot([{ ...item, errorCode: "LIBRARY_RECYCLED" }]);
+  assert.equal(
+    createInventoryMatcher(recycled, downloads)(work).kind,
+    "missing",
+  );
+  assert.equal(
+    createInventoryMatcher(
+      { ...files, rootId: "c".repeat(64) },
+      downloads,
+    )(work).kind,
+    "unknown",
+  );
+  assert.equal(
+    createInventoryMatcher(files, receipt("unavailable"))(work).kind,
+    "unknown",
+  );
 });

@@ -1,3 +1,4 @@
+import { findLibraryItem } from "./inventory-model.ts";
 import type { HistoryEntry, HistoryIdentity } from "./history-runtime.ts";
 import type { LibraryItem, LibrarySnapshot } from "./library-types.ts";
 import type {
@@ -23,7 +24,7 @@ export function historyLibraryItem(
   library: LibrarySnapshot,
 ): LibraryItem | undefined {
   return identity.kind === "library" && identity.rootId === library.rootId
-    ? library.items.find((item) => item.id === identity.entryId)
+    ? findLibraryItem(library.items, identity.entryId)
     : undefined;
 }
 

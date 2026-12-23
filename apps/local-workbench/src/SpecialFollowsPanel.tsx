@@ -79,6 +79,10 @@ export function SpecialFollowsPanel(props: Props) {
         ),
     [snapshot, onlyUnread, query, contentRevision],
   );
+  const itemKeys = useMemo(
+    () => rows.map((row) => sourceWorkKey(row.work)),
+    [rows],
+  );
   const accountKey = JSON.stringify(snapshot?.scopes ?? []);
   useBrowseSession({
     scope: `special:${accountKey}:${onlyUnread}:${query}`,
@@ -86,7 +90,7 @@ export function SpecialFollowsPanel(props: Props) {
     active: !!props.active,
     root,
     grid,
-    itemKeys: rows.map((row) => sourceWorkKey(row.work)),
+    itemKeys,
   });
   useEffect(() => {
     if (props.active && state.connected) void state.refresh();

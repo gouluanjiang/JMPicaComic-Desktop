@@ -49,7 +49,7 @@ import type { DownloadInventorySnapshot } from "./download-types.ts";
 import { createInventoryMatcher, inventoryLabel } from "./inventory-model.ts";
 import {
   inventoryFilterLabels,
-  inventoryFilterMatches,
+  filterInventory,
   inventoryScopeNote,
 } from "./inventory-model.ts";
 import type { InventoryFilter } from "./inventory-model.ts";
@@ -1201,11 +1201,8 @@ export function SourceWorkbench({
       inventoryByKey.get(sourceWorkKey(work)) ?? inventory(work),
     [inventoryByKey, inventory],
   );
-  const filtered = useMemo(
-    () =>
-      searchedWorks.filter((work) =>
-        inventoryFilterMatches(inventoryFor(work), inventoryFilter),
-      ),
+  const { visible: filtered, counts: inventoryCounts } = useMemo(
+    () => filterInventory(searchedWorks, inventoryFor, inventoryFilter, false),
     [searchedWorks, inventoryFor, inventoryFilter],
   );
 
@@ -1213,9 +1210,11 @@ export function SourceWorkbench({
   const collectionNormalRecords = collectionState.snapshot?.items.length ?? 0;
   const collectionRecords =
     collectionNormalRecords + (collectionState.snapshot?.issues?.length ?? 0);
-  const collectionWorks = new Set(
-    collectionState.snapshot?.items.map(sourceWorkKey) ?? [],
-  ).size;
+  const collectionWorks = useMemo(
+    () =>
+      new Set(collectionState.snapshot?.items.map(sourceWorkKey) ?? []).size,
+    [collectionState.snapshot?.items],
+  );
   const collectionDuplicates = collectionNormalRecords - collectionWorks;
   const reversePreparing =
     view === "favorites" && sort === "source-reverse" && !completeIndex;
@@ -1235,7 +1234,8 @@ export function SourceWorkbench({
             : filtered,
     [filtered, sort, reversePreparing],
   );
-  const selectionKeys = new Set(selection);
+  const selectionKeys = useMemo(() => new Set(selection), [selection]);
+  const itemKeys = useMemo(() => visible.map(sourceWorkKey), [visible]);
   useEffect(() => {
     if (inventoryFilter === "all" || !selection.length) return;
     const keys = new Set(filtered.map(sourceWorkKey));
@@ -1243,9 +1243,12 @@ export function SourceWorkbench({
   }, [inventoryByKey, inventoryFilter]);
   for (const key of selectedMetadata.current.keys())
     if (!selectionKeys.has(key)) selectedMetadata.current.delete(key);
-  for (const work of browsingWorks)
-    if (selectionKeys.has(sourceWorkKey(work)))
-      selectedMetadata.current.set(sourceWorkKey(work), work);
+  if (selectionKeys.size) {
+    for (const work of browsingWorks) {
+      const key = sourceWorkKey(work);
+      if (selectionKeys.has(key)) selectedMetadata.current.set(key, work);
+    }
+  }
   const selectedWorks = selection
     .map((key) => selectedMetadata.current.get(key))
     .filter(
@@ -1285,8 +1288,9 @@ export function SourceWorkbench({
         !loading &&
         !error &&
         (view !== "favorites" || !collectionState.error);
-  const selectable = visible.filter(
-    (work) => inventoryFor(work).kind !== "owned",
+  const selectable = useMemo(
+    () => visible.filter((work) => inventoryFor(work).kind !== "owned"),
+    [visible, inventoryFor],
   );
   useEffect(() => {
     if (!fullSelectionScope) return;
@@ -1469,7 +1473,7 @@ export function SourceWorkbench({
     enabled: !detailRef,
     root: host,
     grid: gridRef,
-    itemKeys: visible.map(sourceWorkKey),
+    itemKeys,
   });
   useEffect(() => {
     const element = searchSentinel.current,
@@ -1584,7 +1588,7 @@ export function SourceWorkbench({
                   <input
                     type="checkbox"
                     aria-label={"选择 " + work.title}
-                    checked={selection.includes(key)}
+                    checked={selectionKeys.has(key)}
                     data-testid={"source-select-" + key}
                     onChange={(event) =>
                       setSelection((previous) =>
@@ -2359,31 +2363,14 @@ export function SourceWorkbench({
                       }}
                     >
                       {inventoryFilterLabels[value]}{" "}
-                      <span>
-                        {
-                          searchedWorks.filter((work) =>
-                            inventoryFilterMatches(inventoryFor(work), value),
-                          ).length
-                        }
-                      </span>
+                      <span>{inventoryCounts[value]}</span>
                     </button>
                   ))}
                 </div>
                 <p className="page-summary" data-testid="source-filter-count">
-                  已入库{" "}
-                  {
-                    searchedWorks.filter(
-                      (work) => inventoryFor(work).kind === "owned",
-                    ).length
-                  }{" "}
-                  部 · 未入库{" "}
-                  {
-                    searchedWorks.filter(
-                      (work) => inventoryFor(work).kind === "missing",
-                    ).length
-                  }{" "}
-                  部 · 当前显示 {visible.length} 部 · 筛选覆盖已读取的{" "}
-                  {browsingWorks.length} 部
+                  已入库 {inventoryCounts.owned} 部 · 未入库{" "}
+                  {inventoryCounts.missing} 部 · 当前显示 {visible.length} 部 ·
+                  筛选覆盖已读取的 {browsingWorks.length} 部
                   {authorQuery
                     ? showingOtherAuthors
                       ? "其他关键词结果"

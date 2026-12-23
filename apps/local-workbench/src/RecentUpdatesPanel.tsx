@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { sourceReaderRequest } from "./reader-access.tsx";
 import type { ReactNode } from "react";
 import type {
@@ -15,7 +21,6 @@ import { downloadSelectionLimit } from "./download-types.ts";
 import {
   createInventoryMatcher,
   inventoryFilterLabels,
-  inventoryFilterMatches,
   inventoryLabel,
   inventoryScopeNote,
 } from "./inventory-model.ts";
@@ -37,7 +42,13 @@ import { AuthorLinks } from "./AuthorLinks.tsx";
 import { FloatingSelection } from "./FloatingSelection.tsx";
 import { useBrowseSession, useBrowseSessionState } from "./useBrowseSession.ts";
 import { DownloadWorkButton } from "./DownloadWorkButton.tsx";
-import { isContentHidden, rememberContentWork } from "./content-filter.ts";
+import {
+  getContentFilterRevision,
+  isContentHidden,
+  rememberContentWork,
+  subscribeContentFilter,
+} from "./content-filter.ts";
+import { useSourceList } from "./useSourceList.ts";
 import { useAuthorCatalogMembership } from "./author-catalog-membership.ts";
 import { subscribeAuthorCatalogChanges } from "./author-catalog-events.ts";
 import { subscribeSourceDetails } from "./source-detail-events.ts";
@@ -288,49 +299,50 @@ export function RecentUpdatesPanel({
     () => createInventoryMatcher(library, inventorySnapshot, inventoryReady),
     [library, inventorySnapshot, inventoryReady],
   );
-  const terms = query.normalize("NFKC").toLocaleLowerCase().trim();
-  const liveKeys = new Set(data?.items.map(sourceWorkKey) ?? []);
-  const retained = (state?.retainedItems ?? []).filter(
-    (work) => !liveKeys.has(sourceWorkKey(work)),
+  const contentRevision = useSyncExternalStore(
+    subscribeContentFilter,
+    getContentFilterRevision,
   );
-  const displayItems = state?.displayItems ?? [];
-  const hiddenCount = displayItems.filter(isContentHidden).length;
-  const uncommitted = new Set(state?.uncommittedIds ?? []);
-  const eligible = displayItems.filter(
-    (work) =>
-      !isContentHidden(work) &&
-      (uncommitted.has(sourceWorkKey(work)) ||
-        !membership.known.has(sourceWorkKey(work))),
-  );
-  const searched = eligible.filter((work) =>
-    [work.title, ...work.authors]
-      .join(" ")
-      .normalize("NFKC")
-      .toLocaleLowerCase()
-      .includes(terms),
-  );
-  const visible = searched.filter((work) =>
-    inventoryFilterMatches(inventory(work), filter),
-  );
-  const counts = Object.fromEntries(
-    (Object.keys(inventoryFilterLabels) as InventoryFilter[]).map((value) => [
-      value,
-      searched.filter((work) => inventoryFilterMatches(inventory(work), value))
-        .length,
-    ]),
-  );
-  const selected = visible.filter(
-    (work) =>
-      selection.includes(sourceWorkKey(work)) &&
-      inventory(work).kind !== "owned",
-  );
+  const retainedCount = useMemo(() => {
+    const liveKeys = new Set(data?.items.map(sourceWorkKey) ?? []);
+    return (state?.retainedItems ?? []).filter(
+      (work) => !liveKeys.has(sourceWorkKey(work)),
+    ).length;
+  }, [data?.items, state?.retainedItems]);
+  const { eligible, hiddenCount } = useMemo(() => {
+    const uncommitted = new Set(state?.uncommittedIds ?? []);
+    let hiddenCount = 0;
+    const eligible = (state?.displayItems ?? []).filter((work) => {
+      if (isContentHidden(work)) {
+        hiddenCount++;
+        return false;
+      }
+      const key = sourceWorkKey(work);
+      return uncommitted.has(key) || !membership.known.has(key);
+    });
+    return { eligible, hiddenCount };
+  }, [
+    state?.displayItems,
+    state?.uncommittedIds,
+    membership.known,
+    contentRevision,
+  ]);
+  const {
+    visible,
+    selectable,
+    selected,
+    counts,
+    selectionKeys,
+    itemKeys,
+    terms,
+  } = useSourceList(eligible, query, filter, inventory, selection);
   useBrowseSession({
     scope: JSON.stringify(["recent", scopeKey, query, filter]),
     sessions: scopes,
     active,
     root,
     grid,
-    itemKeys: visible.map(sourceWorkKey),
+    itemKeys,
   });
 
   useEffect(() => {
@@ -502,8 +514,8 @@ export function RecentUpdatesPanel({
             {(data?.duplicates ?? 0) > 0
               ? `已合并 ${data!.duplicates} 条重复记录。`
               : ""}
-            {retained.length > 0
-              ? ` 另有已保存近期作品 ${retained.length} 部，未计入本次网站分页。`
+            {retainedCount > 0
+              ? ` 另有已保存近期作品 ${retainedCount} 部，未计入本次网站分页。`
               : ""}
           </p>
           <p className="source-muted" data-testid="content-preference-summary">
@@ -583,13 +595,7 @@ export function RecentUpdatesPanel({
                 {selectionMode && (
                   <button
                     className="text-button"
-                    onClick={() =>
-                      setSelection(
-                        visible
-                          .filter((work) => inventory(work).kind !== "owned")
-                          .map(sourceWorkKey),
-                      )
-                    }
+                    onClick={() => setSelection(selectable.map(sourceWorkKey))}
                   >
                     全选当前筛选范围
                   </button>
@@ -618,7 +624,7 @@ export function RecentUpdatesPanel({
                       request={sourceReaderRequest(scope, work)}
                       onDetails={() => onOpen(work)}
                       selectionMode={selectionMode}
-                      selected={selection.includes(sourceWorkKey(work))}
+                      selected={selectionKeys.has(sourceWorkKey(work))}
                       onToggleSelection={() => {
                         if (inventory(work).kind !== "owned")
                           setSelection((previous) =>
@@ -646,7 +652,7 @@ export function RecentUpdatesPanel({
                       <input
                         type="checkbox"
                         aria-label={"选择 " + work.title}
-                        checked={selection.includes(sourceWorkKey(work))}
+                        checked={selectionKeys.has(sourceWorkKey(work))}
                         disabled={inventory(work).kind === "owned"}
                         onChange={(event) =>
                           setSelection((previous) =>

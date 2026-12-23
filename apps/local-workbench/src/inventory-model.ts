@@ -15,21 +15,30 @@ export const libraryItemStatus = (item: LibraryItem) =>
   readableLibraryItem(item) ? "已入库 · 电脑漫画库" : "文件待核对";
 export const inventoryScopeNote =
   "按对应来源的下载记录、已核对旧库登记和实际文件统计；未登记的旧漫画可能显示“未入库”。";
+// Snapshot arrays are replaced on updates. Index each one lazily so panels
+// share lookups without retaining a closed library or an earlier inventory.
+function snapshotLookup<T>(key: (row: T) => string) {
+  const indexes = new WeakMap<readonly T[], Map<string, T>>();
+  return (rows: readonly T[], id: string) => {
+    let index = indexes.get(rows);
+    if (!index) {
+      index = new Map();
+      for (const row of rows) index.set(key(row), row);
+      indexes.set(rows, index);
+    }
+    return index.get(id);
+  };
+}
+export const findLibraryItem = snapshotLookup<LibraryItem>((item) => item.id);
+const findDownload = snapshotLookup<DownloadInventorySnapshot["items"][number]>(
+  (item) => item.source + ":" + item.workId,
+);
 export function createInventoryMatcher(
   library: LibrarySnapshot | undefined,
   downloads: DownloadInventorySnapshot | undefined,
   downloadsReady = true,
   libraryReady = true,
 ) {
-  const entries = new Map(
-    (library?.items ?? []).map((item) => [item.id, item]),
-  );
-  const registered = new Map(
-    (downloads?.items ?? []).map((item) => [
-      item.source + ":" + item.workId,
-      item,
-    ]),
-  );
   return (
     work: Pick<SourceWork, "source" | "workId" | "title">,
   ): InventoryMatch => {
@@ -42,8 +51,12 @@ export function createInventoryMatcher(
       library.phase === "error"
     )
       return { kind: "unknown", items: [] };
-    const download = registered.get(work.source + ":" + work.workId);
-    const item = download && entries.get(download.libraryEntryId);
+    const download = findDownload(
+      downloads.items,
+      work.source + ":" + work.workId,
+    );
+    const item =
+      download && findLibraryItem(library.items, download.libraryEntryId);
     const items = item ? [item] : [];
     if (item?.errorCode === "LIBRARY_RECYCLE_RESULT_UNCERTAIN")
       return { kind: "unknown", items };
@@ -74,14 +87,29 @@ export const inventoryFilterLabels: Record<InventoryFilter, string> = {
   missing: "未入库",
   unknown: "状态待核对",
 };
-export function inventoryFilterMatches(
-  match: InventoryMatch,
+/** Counts describe the entire search scope. Only visible, non-owned works
+ * can enter the bulk selection, in their original order. */
+export function filterInventory<T>(
+  records: readonly T[],
+  inventory: (record: T) => InventoryMatch,
   filter: InventoryFilter,
+  allowSelection = true,
 ) {
-  return (
-    filter === "all" ||
-    (filter === "unknown"
-      ? ["unknown", "unconfigured"].includes(match.kind)
-      : match.kind === filter)
-  );
+  const counts: Record<InventoryFilter, number> = {
+    all: records.length,
+    owned: 0,
+    missing: 0,
+    unknown: 0,
+  };
+  const visible: T[] = [],
+    selectable: T[] = [];
+  for (const record of records) {
+    const { kind } = inventory(record);
+    const bucket = kind === "unconfigured" ? "unknown" : kind;
+    counts[bucket]++;
+    if (filter !== "all" && filter !== bucket) continue;
+    visible.push(record);
+    if (allowSelection && bucket !== "owned") selectable.push(record);
+  }
+  return { counts, visible, selectable };
 }
