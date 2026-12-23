@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { libraryAddedAt } from "../src/library-matching.ts";
 import {
+  createLibrarySearch,
   filterLibraryItems,
   searchLibraryItems,
   sortLibraryItems,
@@ -539,4 +540,22 @@ test("the added date falls back to the file time and survives a re-read", () => 
   assert.equal(libraryAddedAt({ modifiedAt: 300 }), 300);
   assert.equal(libraryAddedAt({ addedAt: 300, modifiedAt: null }), 300);
   assert.equal(libraryAddedAt({ addedAt: null, modifiedAt: null }), null);
+});
+
+test("library search indexes compact JM numbers for direct and linked works, scoped to a snapshot", () => {
+  const reference = parseLibraryReference("JM", "JM413751");
+  const entries = [
+    item(1, { sourceRef: reference }),
+    item(2, { links: [{ reference }], pageCount: 0 }),
+    item(3, {
+      sourceRef: { source: "Pica", workId: "413751abcdef0123456789ab" },
+    }),
+  ];
+  const search = createLibrarySearch(entries);
+  for (const query of ["JM413751", "合成作者 ｊｍ４１３７５１", "JM 413751"]) {
+    assert.deepEqual(search(query).items, entries.slice(0, 2));
+    assert.deepEqual(search(query).counts, { all: 2, owned: 1, review: 1 });
+  }
+  assert.equal(search("413751").items.length, 3);
+  assert.equal(createLibrarySearch([item(1)])("JM413751").items.length, 0);
 });

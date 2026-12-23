@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useReaderAccess, sourceReaderRequest } from "./reader-access.tsx";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { sourceReaderRequest } from "./reader-access.tsx";
 import type { ReactNode } from "react";
 import type {
   AccountSummary,
@@ -21,7 +21,7 @@ import {
 } from "./inventory-model.ts";
 import type { InventoryFilter } from "./inventory-model.ts";
 import { sourceErrorMessage } from "./source-runtime.ts";
-import { SourceCover } from "./SourceWorkbench.tsx";
+import { SourceCover } from "./SourceCover.tsx";
 import { SourceLanguageBadge } from "./SourceLanguageBadge.tsx";
 import { VirtualSourceGrid } from "./VirtualSourceGrid.tsx";
 import type { SourceGridHandle } from "./VirtualSourceGrid.tsx";
@@ -77,7 +77,6 @@ export function RecentUpdatesPanel({
   onDownloadMany(works: SourceWork[]): Promise<string[]> | void;
   onAccounts(): void;
 }) {
-  const readerAccess = useReaderAccess();
   const root = useRef<HTMLElement>(null);
   const membership = useAuthorCatalogMembership(accounts, active);
   const [source, setSource] = useState<RecentSourceChoice>("Pica");

@@ -12,7 +12,7 @@ import type { CompletionPanelProps } from "./CompletionPanel.tsx";
 import { VirtualSourceGrid } from "./VirtualSourceGrid.tsx";
 import type { SourceGridHandle } from "./VirtualSourceGrid.tsx";
 import { CoverInteraction, sourceReaderRequest } from "./reader-access.tsx";
-import { SourceCover } from "./SourceWorkbench.tsx";
+import { SourceCover } from "./SourceCover.tsx";
 import { SourceLanguageBadge } from "./SourceLanguageBadge.tsx";
 import { AuthorLinks } from "./AuthorLinks.tsx";
 import { DownloadWorkButton } from "./DownloadWorkButton.tsx";

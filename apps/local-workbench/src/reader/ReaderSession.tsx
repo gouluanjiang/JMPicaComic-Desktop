@@ -52,7 +52,8 @@ export function ReaderSession({
   const [chapterAttempt, setChapterAttempt] = useState(0);
   const [mode, setMode] = useState<"vertical" | "single">("vertical");
   const [zoom, setZoom] = useState(1);
-  const [revision, setRevision] = useState(0);
+  const [, setRevision] = useState(0);
+  const [layoutVersion, setLayoutVersion] = useState(0);
   const [position, setPosition] = useState<ReaderPosition>(
     book.position?.chapterId === initialChapter.id
       ? book.position
@@ -104,7 +105,7 @@ export function ReaderSession({
         ratios.current,
         viewport.height / 10,
       ),
-    [count, viewport.width, viewport.height, zoom, revision],
+    [count, viewport.width, viewport.height, zoom, layoutVersion],
   );
   const segment = useMemo(
     () => pageSegment(layout, segmentPage),
@@ -241,6 +242,7 @@ export function ReaderSession({
             }
           }
         if (changed) {
+          setLayoutVersion((n) => n + 1);
           pendingAnchor.current = anchor;
           setSegmentPage(anchor.pageIndex);
         }

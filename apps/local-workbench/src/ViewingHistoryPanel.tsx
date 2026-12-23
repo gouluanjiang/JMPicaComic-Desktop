@@ -13,7 +13,7 @@ import {
   historyEntryVisible,
   historyIdentityKey,
 } from "./history-covers.ts";
-import { SourceCover } from "./SourceWorkbench.tsx";
+import { SourceCover } from "./SourceCover.tsx";
 import { LibraryCover } from "./LibraryWorkbench.tsx";
 import { useBrowseSession } from "./useBrowseSession.ts";
 import { formatTimestamp } from "./work-dates.ts";

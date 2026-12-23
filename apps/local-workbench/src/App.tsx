@@ -1,3 +1,4 @@
+import { useWorkbenchPreferences } from "./useWorkbenchPreferences.ts";
 import { TagSearchProvider } from "./TagSearch.tsx";
 import { useSyncExternalStore } from "react";
 import {
@@ -41,11 +42,7 @@ import {
 import { createDiagnosticProblem } from "./diagnostics.ts";
 import type { DiagnosticProblem } from "./diagnostics.ts";
 import type { SettingsPage } from "./settings-navigation.ts";
-import {
-  initialPreferences,
-  decodeBackgroundImage,
-  appearanceRefinement,
-} from "./preferences.ts";
+import { appearanceRefinement } from "./preferences.ts";
 import type { WorkbenchPreferences } from "./preferences.ts";
 import { UiSidebar } from "./UiSidebar.tsx";
 import { WindowControls } from "./WindowControls.tsx";
@@ -66,12 +63,11 @@ function readSection(): UiSection {
 import type { UiDestination } from "./UiSidebar.tsx";
 import { useUiMotion, useSidebarMotion } from "./ui-motion.ts";
 
-import { BooklistControls, BooklistPicker } from "./BooklistControls.tsx";
+import { BooklistControls } from "./BooklistControls.tsx";
 import { initialBooklists, removeBooklistMembers } from "./booklists.ts";
 import type { BooklistsDocument, WorkReference } from "./booklists.ts";
 import {
   createWorkbenchPersistence,
-  NATIVE_BACKGROUND_BYTES,
   persistenceErrorMessage,
 } from "./persistence.ts";
 import type { DocumentSnapshot } from "./persistence.ts";
@@ -131,18 +127,11 @@ import type {
   DownloadSource,
   DownloadTask,
 } from "./download-types.ts";
-import { parseLibraryReference } from "./library-model.ts";
 import { NativeBooklistMembers } from "./NativeBooklistMembers.tsx";
 import { useDownloadInventory } from "./download-inventory.ts";
-import { createInventoryMatcher } from "./inventory-model.ts";
 import { createSourceAdapter, sourceErrorMessage } from "./source-runtime.ts";
 import { boundSourceCache } from "./source-memory.ts";
-import {
-  sources,
-  sourceWorkKey,
-  sourceLabel,
-  mergeSourceWorks,
-} from "./source-types.ts";
+import { sources, sourceWorkKey, mergeSourceWorks } from "./source-types.ts";
 import "./ui-theme.css";
 import "./ui-motion.css";
 import "./ui-cover-first.css";
@@ -304,7 +293,6 @@ export default function App() {
   );
   const [downloadInput, setDownloadInput] = useState("");
   const [downloadSource, setDownloadSource] = useState<DownloadSource>("JM");
-  const [downloadFeedback, setDownloadFeedback] = useState(false);
   const [downloadLibraryRefresh, setDownloadLibraryRefresh] = useState(false);
   const [pendingDownloadedWork, setPendingDownloadedWork] =
     useState<DownloadTask | null>(null);
@@ -507,9 +495,7 @@ export default function App() {
       setDiscoveryPanels((previous) =>
         previous.includes(discoveryPane)
           ? previous
-          : discoveryPane === "recent"
-            ? [...previous, discoveryPane]
-            : [...previous, discoveryPane],
+          : [...previous, discoveryPane],
       );
   }, [page, discoveryPane]);
   const [embeddedSourceDetail, setEmbeddedSourceDetail] = useState(false);
@@ -518,22 +504,6 @@ export default function App() {
     persistence.native,
     library.snapshot,
     downloads.snapshot,
-  );
-  const downloadInventory = useMemo(
-    () =>
-      createInventoryMatcher(
-        library.snapshot,
-        downloadLibrary.snapshot,
-        downloadLibrary.ready && !downloadLibrary.error,
-        !library.error,
-      ),
-    [
-      library.snapshot,
-      library.error,
-      downloadLibrary.snapshot,
-      downloadLibrary.ready,
-      downloadLibrary.error,
-    ],
   );
   const [detail, setDetail] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState("chapters");
@@ -566,13 +536,19 @@ export default function App() {
     }));
   }
   const [storageFailed, setStorageFailed] = useState(false);
-  const [preferences, setPreferences] = useState(initialPreferences);
-  const [preferencesReady, setPreferencesReady] = useState(false);
-  const [preferencesFailed, setPreferencesFailed] = useState(false);
-  const [preferencesSaving, setPreferencesSaving] = useState(false);
-  const [preferencesError, setPreferencesError] = useState("");
-  const [preferenceDiagnostic, setPreferenceDiagnostic] =
-    useState<DiagnosticProblem | null>(null);
+  const {
+    preferences,
+    preferencesReady,
+    preferencesFailed,
+    preferencesSaving,
+    preferencesError,
+    preferenceDiagnostic,
+    failedBackground,
+    setFailedBackground,
+    loadPreferences,
+    commitPreferences,
+    canSavePreferences,
+  } = useWorkbenchPreferences(persistence);
   const libraryDiagnostic = useMemo(
     () =>
       library.error
@@ -613,10 +589,6 @@ export default function App() {
         ),
     [accounts],
   );
-  const preferencesSnapshot =
-    useRef<DocumentSnapshot<WorkbenchPreferences> | null>(null);
-  const preferencesBusy = useRef(false);
-  const preferencesRead = useRef(0);
   const [booklists, setBooklists] = useState(initialBooklists);
   const [booklistsReady, setBooklistsReady] = useState(false);
   const [booklistsSaving, setBooklistsSaving] = useState(false);
@@ -624,32 +596,8 @@ export default function App() {
   const [selectedBooklistId, setSelectedBooklistId] = useState<string | null>(
     null,
   );
-  const [booklistPickerMembers, setBooklistPickerMembers] = useState<
-    WorkReference[] | null
-  >(null);
   const booklistsSnapshot = useRef<DocumentSnapshot<BooklistsDocument> | null>(
     null,
-  );
-  const pickerCompletion = useRef<((saved: boolean) => void) | null>(null);
-  const openSourceBooklistPicker = useCallback(
-    (refs: WorkReference[]) =>
-      new Promise<boolean>((resolve) => {
-        pickerCompletion.current?.(false);
-        pickerCompletion.current = resolve;
-        setBooklistPickerMembers(refs);
-      }),
-    [],
-  );
-  function closeBooklistPicker(saved = false) {
-    pickerCompletion.current?.(saved);
-    pickerCompletion.current = null;
-    setBooklistPickerMembers(null);
-  }
-  useEffect(
-    () => () => {
-      pickerCompletion.current?.(false);
-    },
-    [],
   );
   const booklistsBusy = useRef(false);
   const booklistsRead = useRef(0);
@@ -925,7 +873,6 @@ export default function App() {
   const [appearanceDraft, setAppearanceDraft] = useState<
     WorkbenchPreferences["appearance"] | null
   >(null);
-  const [failedBackground, setFailedBackground] = useState<string | null>(null);
   const appearance = appearanceDraft ?? preferences.appearance;
   const refinement = appearanceRefinement(appearance);
   useUiMotion(refinement.reducedMotion);
@@ -1021,40 +968,6 @@ export default function App() {
     setSelection([]);
   }
 
-  async function loadPreferences() {
-    if (preferencesBusy.current) return;
-    preferencesBusy.current = true;
-    setPreferencesSaving(true);
-    const request = ++preferencesRead.current;
-    try {
-      const loaded = await persistence.preferences.read();
-      const dataUrl = loaded.value.appearance.backgroundImage;
-      const decoded =
-        dataUrl === null ||
-        (await decodeBackgroundImage(
-          dataUrl,
-          persistence.native ? NATIVE_BACKGROUND_BYTES : undefined,
-        ));
-      if (request !== preferencesRead.current) return;
-      preferencesSnapshot.current = loaded;
-      setPreferences(loaded.value);
-      setFailedBackground(decoded ? null : dataUrl);
-      setPreferencesFailed(false);
-      setPreferencesError("");
-      setPreferencesReady(true);
-    } catch (error) {
-      if (request !== preferencesRead.current) return;
-      preferencesSnapshot.current = null;
-      setPreferencesFailed(true);
-      setPreferencesError(persistenceErrorMessage(error));
-      setPreferenceDiagnostic(createDiagnosticProblem("preferences", error));
-    } finally {
-      if (request === preferencesRead.current) {
-        preferencesBusy.current = false;
-        setPreferencesSaving(false);
-      }
-    }
-  }
   async function loadBooklists() {
     if (booklistsBusy.current) return;
     booklistsBusy.current = true;
@@ -1087,42 +1000,12 @@ export default function App() {
     }
   }
   useEffect(() => {
-    void loadPreferences();
     return () => {
-      preferencesRead.current += 1;
       booklistsRead.current += 1;
-      // StrictMode starts a fresh read after invalidating the first effect.
-      preferencesBusy.current = false;
       booklistsBusy.current = false;
     };
   }, []);
 
-  async function commitPreferences(
-    next: WorkbenchPreferences,
-  ): Promise<boolean> {
-    const previous = preferencesSnapshot.current;
-    if (!previous || preferencesBusy.current) return false;
-    preferencesBusy.current = true;
-    setPreferencesSaving(true);
-    try {
-      const saved = await persistence.preferences.write(previous, next);
-      preferencesSnapshot.current = saved;
-      setPreferences(saved.value);
-      setPreferencesFailed(false);
-      setPreferencesError("");
-      if (saved.value.appearance.backgroundImage !== failedBackground)
-        setFailedBackground(null);
-      return true;
-    } catch (error) {
-      setPreferencesFailed(true);
-      setPreferencesError(persistenceErrorMessage(error));
-      setPreferenceDiagnostic(createDiagnosticProblem("preferences", error));
-      return false;
-    } finally {
-      preferencesBusy.current = false;
-      setPreferencesSaving(false);
-    }
-  }
   async function commitBooklists(next: BooklistsDocument): Promise<boolean> {
     const previous = booklistsSnapshot.current;
     if (!previous || booklistsBusy.current) return false;
@@ -1195,7 +1078,6 @@ export default function App() {
     ["sync_pending", "completed"].includes(taskFor(work.id)?.stage ?? "");
   const canSelect = (work: Work) =>
     work.status === "ready" && !taskFor(work.id);
-  const ownedCount = works.filter(isOwned).length;
   const unfinished = state.tasks.filter(
     (task) => task.stage !== "completed",
   ).length;
@@ -1533,7 +1415,7 @@ export default function App() {
                   aria-pressed={appearance.density === density}
                   disabled={
                     !preferencesReady ||
-                    !preferencesSnapshot.current ||
+                    !canSavePreferences ||
                     preferencesSaving
                   }
                   onClick={() => changeDensity(density)}
@@ -2337,7 +2219,7 @@ export default function App() {
                   downloads: downloads.snapshot,
                   downloadsReady: downloads.ready,
                   downloadsFailed: Boolean(downloads.error),
-                  preferencesReady: Boolean(preferencesSnapshot.current),
+                  preferencesReady: canSavePreferences,
                   preferencesFailed:
                     preferencesFailed ||
                     storageFailed ||
@@ -2392,7 +2274,7 @@ export default function App() {
         }
         preferences={preferences}
         onSave={commitPreferences}
-        saveDisabled={!preferencesSnapshot.current || preferencesSaving}
+        saveDisabled={!canSavePreferences || preferencesSaving}
         storageLabel={persistence.native ? "本机应用数据" : "当前浏览器"}
         onNativeChooseBackground={
           persistence.native ? persistence.chooseBackground : undefined
@@ -2508,14 +2390,7 @@ export default function App() {
     onDetailBack: embeddedSourceDetail ? returnFromEmbeddedDetail : undefined,
     onDownload: (work: SourceWork) => void beginDownload(work.workId, work),
     onDownloadMany: beginDownloadMany,
-    onOpenLibrary: (work: SourceWork, entryId?: string) => {
-      setRequestedLibraryEntryId(entryId ?? null);
-      navigate("library");
-      setLibraryTab("all");
-      setRequestedLibraryWork(work);
-      setLibraryRequestKey((key) => key + 1);
-      setQuery("");
-    },
+    onOpenLibrary: showDownloadLibrary,
     onAccountsChange: mergeAccounts,
     onOpenAccounts: (source: Source) => {
       setRequestedSource(source);

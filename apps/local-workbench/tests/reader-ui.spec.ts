@@ -15,6 +15,7 @@ declare global {
       releaseChapter?: () => void;
       knownChapters: string[];
       firstChapterPages: number;
+      imageWidth: number;
       imageHeight: number;
       finalImageHeight: number | null;
       hold: boolean;
@@ -59,6 +60,7 @@ test.beforeEach(async ({ page }) => {
       holdChapter: null,
       knownChapters: [],
       firstChapterPages: 10000,
+      imageWidth: 720,
       imageHeight: 1000,
       finalImageHeight: null,
       hold: false,
@@ -121,11 +123,11 @@ test.beforeEach(async ({ page }) => {
             args.pageIndex === count - 1
               ? (state.finalImageHeight ?? state.imageHeight)
               : state.imageHeight;
-          canvas.width = 720;
+          canvas.width = state.imageWidth;
           canvas.height = height;
           const context = canvas.getContext("2d")!;
           context.fillStyle = args.chapterId === "one" ? "#593982" : "#245e47";
-          context.fillRect(0, 0, 720, height);
+          context.fillRect(0, 0, canvas.width, height);
           context.fillStyle = "#fff";
           context.font = "50px sans-serif";
           context.fillText(
@@ -138,7 +140,7 @@ test.beforeEach(async ({ page }) => {
             chapterId: args.chapterId,
             pageIndex: args.pageIndex,
             dataUrl: canvas.toDataURL("image/png"),
-            width: 720,
+            width: canvas.width,
             height,
           };
         }
@@ -1055,4 +1057,30 @@ test("online reading only downloads after an explicit click and preserves the re
     ),
   ).toEqual(["102"]);
   await expect(page.getByLabel("当前页码")).toHaveText("2 / 10000");
+});
+
+test("visible large pages can be selected under cache pressure", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 800, height: 1200 });
+  await page.evaluate(() => {
+    Object.assign(window.readerTest, {
+      firstChapterPages: 2,
+      imageWidth: 5200,
+      imageHeight: 2600,
+    });
+  });
+  await openLibrary(page, 2);
+  const reader = page.getByTestId("reader-viewport");
+  const button = reader.getByRole("button", { name: /显示第 \d+ 页/ });
+  await expect(button).toHaveCount(1);
+  const index = await button
+    .locator("xpath=../..")
+    .getAttribute("data-reader-page");
+  await button.click();
+  await expect(
+    reader.locator(`[data-reader-page="${index}"] img`),
+  ).toBeVisible();
+  await expect(button).toHaveCount(1);
+  await expect(reader.getByText(/正在读取第/)).toHaveCount(0);
 });

@@ -27,6 +27,12 @@ export function ReaderPage({
           draggable={false}
           onError={onDecodeError}
         />
+      ) : entry?.state === "deferred" ? (
+        <div className="reader-page-status" style={statusStyle}>
+          <button onClick={onRetry} title="缓存空间不足，优先显示此页">
+            显示第 {index + 1} 页
+          </button>
+        </div>
       ) : entry?.state === "error" ? (
         <div className="reader-page-status" role="status" style={statusStyle}>
           <p>

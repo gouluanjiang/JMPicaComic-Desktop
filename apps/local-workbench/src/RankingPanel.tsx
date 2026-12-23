@@ -6,7 +6,7 @@ import { DownloadWorkButton } from "./DownloadWorkButton.tsx";
 import { isContentHidden, rememberContentWork } from "./content-filter.ts";
 import type { SourceGridHandle } from "./VirtualSourceGrid.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useReaderAccess, sourceReaderRequest } from "./reader-access.tsx";
+import { sourceReaderRequest } from "./reader-access.tsx";
 import type { ReactNode } from "react";
 import type {
   AccountSummary,
@@ -29,7 +29,7 @@ import {
 } from "./inventory-model.ts";
 import type { InventoryFilter } from "./inventory-model.ts";
 import { sourceErrorMessage } from "./source-runtime.ts";
-import { SourceCover } from "./SourceWorkbench.tsx";
+import { SourceCover } from "./SourceCover.tsx";
 import { SourceLanguageBadge } from "./SourceLanguageBadge.tsx";
 import { VirtualSourceGrid } from "./VirtualSourceGrid.tsx";
 import { SourceIssues } from "./SourceIssues.tsx";

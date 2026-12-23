@@ -25,33 +25,47 @@ export function parseLibraryReference(
     return null;
   return { source, workId };
 }
-/** Match once and count without sorting; the view sorts only its chosen filter. */
-export function searchLibraryItems(items: LibraryItem[], query: string) {
-  const terms = normalizeLibraryText(query).split(/\s+/).filter(Boolean);
-  const matches: LibraryItem[] = [];
-  const counts: Record<LibraryFilter, number> = { all: 0, owned: 0, review: 0 };
-  for (const item of items) {
-    if (terms.length) {
-      const text = normalizeLibraryText(
-        [
-          item.title,
-          item.fileName,
-          ...item.authors,
-          ...item.tags,
-          item.sourceRef?.source ?? "",
-          item.sourceRef?.workId ?? "",
-          ...libraryReferences(item).map(
-            (reference) => reference.source + " " + reference.workId,
-          ),
-        ].join(" "),
-      );
-      if (!terms.every((term) => text.includes(term))) continue;
+function searchText(item: LibraryItem) {
+  return normalizeLibraryText(
+    [
+      item.title,
+      item.fileName,
+      ...item.authors,
+      ...item.tags,
+      ...libraryReferences(item).map(({ source, workId }) =>
+        source === "JM" ? `JM ${workId} JM${workId}` : `${source} ${workId}`,
+      ),
+    ].join(" "),
+  );
+}
+
+/** Scope the lazy index to one immutable snapshot. Empty searches never build it. */
+export function createLibrarySearch(items: LibraryItem[]) {
+  const index: string[] = [];
+  return (query: string) => {
+    const terms = normalizeLibraryText(query).split(/\s+/).filter(Boolean);
+    const matches: LibraryItem[] = [];
+    const counts: Record<LibraryFilter, number> = {
+      all: 0,
+      owned: 0,
+      review: 0,
+    };
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (terms.length) {
+        const text = (index[i] ??= searchText(item));
+        if (!terms.every((term) => text.includes(term))) continue;
+      }
+      matches.push(item);
+      counts[libraryFilterMatches(item, "owned") ? "owned" : "review"]++;
     }
-    matches.push(item);
-    counts.all++;
-    counts[libraryFilterMatches(item, "owned") ? "owned" : "review"]++;
-  }
-  return { items: matches, counts };
+    counts.all = matches.length;
+    return { items: matches, counts };
+  };
+}
+
+export function searchLibraryItems(items: LibraryItem[], query: string) {
+  return createLibrarySearch(items)(query);
 }
 
 export function sortLibraryItems(

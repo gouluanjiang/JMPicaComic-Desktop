@@ -570,3 +570,52 @@ test("native reader parsing rejects crossed identities and active media while pr
     false,
   );
 });
+
+test("two visible large pages can exchange priority without idle loading or a retry loop", async () => {
+  const calls = [];
+  const cache = new ReaderPageCache(
+    async (index) => {
+      calls.push(index);
+      return { ...image(index), width: 5200, height: 2600 };
+    },
+    () => {},
+  );
+  cache.request([1, 0]);
+  await tick();
+  assert.equal(cache.entries.get(1).state, "ready");
+  assert.equal(cache.entries.get(0).state, "deferred");
+  cache.request([1, 0]);
+  assert.deepEqual(calls, [1, 0]);
+  cache.retry(0);
+  await tick();
+  assert.equal(cache.entries.get(0).state, "ready");
+  assert.equal(cache.entries.get(1).state, "deferred");
+  assert.ok(cache.bytes <= cache.maxBytes);
+  cache.request([1]);
+  await tick();
+  assert.equal(cache.entries.get(1).state, "ready");
+  assert.deepEqual(calls, [1, 0, 0, 1]);
+  cache.dispose();
+});
+
+test("late high priority reads do not evict an error or retry it automatically", async () => {
+  let loads = 0;
+  const cache = new ReaderPageCache(
+    async (index) => {
+      if (index === 1) {
+        loads++;
+        throw new Error("offline");
+      }
+      if (index === 0) await tick();
+      return image(index);
+    },
+    () => {},
+    700,
+  );
+  cache.request([0, 1, 2]);
+  await tick();
+  await tick();
+  assert.equal(cache.entries.get(0).state, "ready");
+  assert.equal(cache.entries.get(1).state, "error");
+  assert.equal(loads, 1);
+});

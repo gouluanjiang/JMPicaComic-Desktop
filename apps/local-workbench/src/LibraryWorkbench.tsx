@@ -23,7 +23,7 @@ import type {
   LibrarySnapshot,
 } from "./library-types.ts";
 import { LibraryController, libraryErrorMessage } from "./library-runtime.ts";
-import { searchLibraryItems, sortLibraryItems } from "./library-model.ts";
+import { createLibrarySearch, sortLibraryItems } from "./library-model.ts";
 import {
   formatTimestamp,
   formatWorkDate,
@@ -621,8 +621,12 @@ export function LibraryWorkbench({
   // Typing stays responsive: the search box shows each key at once and the
   // list follows as soon as the browser has a moment.
   const searchQuery = useDeferredValue(query);
+  const search = useMemo(
+    () => createLibrarySearch(visibleItems),
+    [visibleItems],
+  );
   const searched = useMemo(() => {
-    const result = searchLibraryItems(visibleItems, searchQuery);
+    const result = search(searchQuery);
     return inventoryFailed
       ? {
           ...result,
@@ -633,7 +637,7 @@ export function LibraryWorkbench({
           },
         }
       : result;
-  }, [visibleItems, searchQuery, inventoryFailed]);
+  }, [search, searchQuery, inventoryFailed]);
   const items = useMemo(
     () =>
       sortLibraryItems(
