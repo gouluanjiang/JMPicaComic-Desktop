@@ -103,15 +103,21 @@ export function pageSegment(
 ): PageSegment {
   if (!layout.tops.length) return { first: 0, last: 0, start: 0, total: 0 };
   const current = Math.max(0, Math.min(layout.tops.length - 1, page));
-  let first = current,
-    last = current;
   const center = layout.tops[current] + layout.heights[current] / 2;
-  while (first > 0 && center - layout.tops[first - 1] <= budget / 2) first--;
-  while (
-    last + 1 < layout.tops.length &&
-    layout.tops[last + 1] + layout.heights[last + 1] + 12 - center <= budget / 2
-  )
-    last++;
+  const first = Math.min(
+    current,
+    lowerBound(
+      layout.tops.length,
+      (i) => center - layout.tops[i] <= budget / 2,
+    ),
+  );
+  const last = Math.max(
+    current,
+    lowerBound(
+      layout.tops.length,
+      (i) => layout.tops[i] + layout.heights[i] + 12 - center > budget / 2,
+    ) - 1,
+  );
   const start = layout.tops[first];
   return {
     first,
@@ -126,32 +132,43 @@ export function pageLayout(
   ratios: ReadonlyMap<number, number>,
   minimumHeight = 1,
 ): PageLayout {
-  const tops: number[] = [],
-    heights: number[] = [];
+  if (!count) return { tops: [], heights: [], total: 0 };
+  // Most dimensions are unknown on open and after a long jump. Apply only
+  // measured overrides, then accumulate the same fractional offsets as before.
+  const floor = Math.max(1, Math.min(maxReaderPageHeight, minimumHeight));
+  const height = (ratio: number) =>
+    Math.max(floor, Math.min(maxReaderPageHeight, width * ratio));
+  const heights = new Array<number>(count).fill(height(1.45));
+  ratios.forEach((ratio, index) => {
+    if (index >= 0 && index < count && Number.isInteger(index))
+      heights[index] = height(ratio);
+  });
+  const tops = new Array<number>(count);
   let total = 0;
   for (let index = 0; index < count; index++) {
-    tops.push(total);
-    const height = Math.max(
-      Math.max(1, Math.min(maxReaderPageHeight, minimumHeight)),
-      Math.min(maxReaderPageHeight, width * (ratios.get(index) ?? 1.45)),
-    );
-    heights.push(height);
-    total += height + 12;
+    tops[index] = total;
+    total += heights[index] + 12;
   }
   return { tops, heights, total };
 }
-export function pageAtOffset(layout: PageLayout, offset: number): number {
+function lowerBound(count: number, matches: (index: number) => boolean) {
   let lo = 0,
-    hi = layout.tops.length - 1;
+    hi = count;
   while (lo < hi) {
-    const middle = Math.ceil((lo + hi) / 2);
-    // Browser scroll positions round fractional CSS pixels. A requested page
-    // top can therefore come back just below that top after band translation.
-    // Ignore at most one CSS pixel; the rest of the 12px gap stays on its page.
-    if (layout.tops[middle] <= offset + 1) lo = middle;
-    else hi = middle - 1;
+    const middle = Math.floor((lo + hi) / 2);
+    if (matches(middle)) hi = middle;
+    else lo = middle + 1;
   }
   return lo;
+}
+export function pageAtOffset(layout: PageLayout, offset: number): number {
+  // Browser scroll positions round fractional CSS pixels. A requested page
+  // top can therefore come back just below that top after band translation.
+  // Ignore at most one CSS pixel; the rest of the 12px gap stays on its page.
+  return Math.max(
+    0,
+    lowerBound(layout.tops.length, (i) => layout.tops[i] > offset + 1) - 1,
+  );
 }
 // The viewport's top remains the saved/resize anchor. At the chapter's real
 // bottom, however, a short final image can be fully read while that top still

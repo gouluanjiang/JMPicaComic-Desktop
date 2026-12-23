@@ -1084,3 +1084,53 @@ test("visible large pages can be selected under cache pressure", async ({
   await expect(button).toHaveCount(1);
   await expect(reader.getByText(/正在读取第/)).toHaveCount(0);
 });
+
+test("direct page entry and Home/End reach the whole chapter without saving partial input", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    window.readerTest.firstChapterPages = 50000;
+  });
+  await openLibrary(page, 50000);
+  const viewport = page.getByTestId("reader-viewport"),
+    number = page.getByLabel("当前页码"),
+    input = page.getByLabel("跳转页码");
+  await viewport.focus();
+  await page.keyboard.press("g");
+  await expect(input).toBeFocused();
+  for (const value of ["0", "50001", "2.3", "1e2"]) {
+    await input.fill(value);
+    await input.press("Enter");
+    await expect(input).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByRole("alert")).toContainText("1 至 50000");
+  }
+  await input.press("Escape");
+  await expect(viewport).toBeFocused();
+  await expect(number).toHaveText("1 / 50000");
+  await showToolbar(page);
+  await number.click();
+  await input.fill("３１２３４");
+  await input.press("Enter");
+  await expect(number).toHaveText("31234 / 50000");
+  await expect(page.locator('[data-reader-page="31234"] img')).toBeInViewport();
+  await expect
+    .poll(() => page.evaluate(() => window.readerTest.saved?.pageIndex))
+    .toBe(31233);
+  await viewport.press("End");
+  await expect(number).toHaveText("50000 / 50000");
+  await viewport.press("Home");
+  await expect(number).toHaveText("1 / 50000");
+  await showToolbar(page);
+  await page.getByLabel("阅读模式").selectOption("single");
+  await viewport.focus();
+  await page.keyboard.press("g");
+  await input.fill("88");
+  await input.press("Enter");
+  await expect(number).toHaveText("88 / 50000");
+  await viewport.press("ArrowRight");
+  await expect(number).toHaveText("89 / 50000");
+  await showToolbar(page);
+  await page.getByLabel("阅读模式").selectOption("vertical");
+  await expect(page.locator('[data-reader-page="89"] img')).toBeInViewport();
+  await expect(number).toHaveText("89 / 50000");
+});

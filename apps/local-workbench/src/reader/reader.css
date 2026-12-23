@@ -66,17 +66,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  height: 105px;
-  pointer-events: none;
-}
-.reader-toolbar-zone::after {
-  content: "";
-  pointer-events: auto;
-  position: absolute;
-  bottom: 0;
   height: 18px;
-  left: 0;
-  right: 0;
 }
 .reader-toolbar {
   position: absolute;
@@ -94,7 +84,7 @@
     transform 0.12s;
   pointer-events: none;
 }
-.reader-toolbar-zone.is-visible .reader-toolbar,
+.reader-toolbar-zone:hover .reader-toolbar,
 .reader-toolbar:focus-within {
   opacity: 1;
   transform: none;
@@ -161,9 +151,32 @@
   accent-color: #e0b75e;
   padding: 0;
 }
-.reader-toolbar-controls output {
+.reader-toolbar-controls .reader-page-number {
+  position: relative;
+  padding: 6px 3px;
+  color: inherit;
+  background: transparent;
+  border-color: transparent;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+button.reader-page-number:hover {
+  background: #2b3952;
+}
+.reader-page-number input {
+  box-sizing: border-box;
+  width: 7ch;
+  text-align: center;
+  font: inherit;
+  padding: 3px;
+  border-radius: 4px;
+  color: #fff;
+  background: #162136;
+  border: 1px solid #75829c;
+}
+.reader-page-number small {
+  display: block;
+  color: #ffce9c;
 }
 .reader-chapter-end {
   position: absolute;
@@ -189,14 +202,8 @@
   .reader-toolbar {
     padding: 10px;
   }
-  .reader-toolbar-zone {
-    height: 150px;
-  }
 }
 @media (max-width: 540px) {
-  .reader-toolbar-zone {
-    height: min(280px, 70vh);
-  }
   .reader-toolbar {
     max-height: min(320px, 70vh);
     overflow-y: auto;

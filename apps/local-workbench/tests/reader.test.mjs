@@ -109,6 +109,53 @@ test("long chapter bands preserve logical anchors within bounded browser coordin
   }
 });
 
+test("fractional layout only applies in-range measurements and binary bands match their physical boundaries", () => {
+  const count = 50000;
+  const ratios = new Map([
+    [-1, 20],
+    [count, 10],
+    [0, 0.1],
+    [47, 0.3],
+    [48999, 20000],
+    [49000, 0.71],
+    [49999, 1],
+  ]);
+  const layout = pageLayout(count, 723.25, ratios, 80.25);
+  assert.equal(layout.heights.length, count);
+  assert.equal(layout.heights[0], 80.25);
+  assert.equal(layout.heights[1], 723.25 * 1.45);
+  assert.equal(layout.heights[48999], maxReaderPageHeight);
+  // Compare both edges with exhaustive scans, including a budget that
+  // cannot contain the current image and one wider than the chapter.
+  for (const page of [0, 47, 30000, 48999, 49999]) {
+    const center = layout.tops[page] + layout.heights[page] / 2;
+    for (const budget of [
+      2,
+      2 * (center - layout.tops[Math.max(0, page - 7)]),
+      1000000,
+      200000000,
+    ]) {
+      let first = page,
+        last = page;
+      while (first > 0 && center - layout.tops[first - 1] <= budget / 2)
+        first--;
+      while (
+        last + 1 < count &&
+        layout.tops[last + 1] + layout.heights[last + 1] + 12 - center <=
+          budget / 2
+      )
+        last++;
+      const band = pageSegment(layout, page, budget);
+      assert.deepEqual([band.first, band.last], [first, last]);
+      assert.equal(band.start, layout.tops[first]);
+      assert.equal(
+        band.total,
+        layout.tops[last] + layout.heights[last] + 12 - band.start,
+      );
+    }
+  }
+});
+
 test("vertical chapter completion reports a short final page without changing the saved top anchor", () => {
   const viewport = { width: 390, height: 844 };
   const ratios = new Map([
