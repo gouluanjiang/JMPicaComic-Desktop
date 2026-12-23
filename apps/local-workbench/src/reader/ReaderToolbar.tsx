@@ -6,6 +6,7 @@ export type ReaderToolbarProps = {
   title: string;
   chapters: ReaderChapter[];
   chapterId: string;
+  atEnd: boolean;
   mode: "vertical" | "single";
   count: number;
   pageIndex: number;
@@ -47,6 +48,11 @@ function PageNumber({
         className="reader-page-number"
         ref={pageButton}
         aria-label="当前页码"
+        aria-description={
+          count
+            ? `第 ${pageIndex + 1} 页，共 ${count} 页。按 G 跳页`
+            : undefined
+        }
         title="跳转到指定页（G）"
         aria-keyshortcuts="G"
         disabled={!count || closing}
@@ -65,6 +71,7 @@ function PageNumber({
         inputMode="numeric"
         data-reader-jump=""
         aria-label="跳转页码"
+        aria-description={`可输入 1 至 ${count}，回车跳转，Esc 取消`}
         autoFocus
         aria-invalid={invalid}
         value={draft}
@@ -112,8 +119,27 @@ export function ReaderToolbar(props: ReaderToolbarProps) {
       )),
     [props.chapters],
   );
+  const nextChapter = useMemo(() => {
+    const index = props.chapters.findIndex(
+      (chapter) => chapter.id === props.chapterId,
+    );
+    return index >= 0 ? props.chapters[index + 1] : undefined;
+  }, [props.chapters, props.chapterId]);
   return (
     <div className="reader-toolbar-zone">
+      {props.atEnd && (
+        <div className="reader-chapter-end" key={props.chapterId} role="status">
+          <span>{nextChapter ? "本章已到最后一页" : "本书已到最后一页"}</span>
+          {nextChapter && (
+            <button
+              disabled={props.closing}
+              onClick={() => props.onChapterChange(nextChapter.id)}
+            >
+              下一章
+            </button>
+          )}
+        </div>
+      )}
       <div className="reader-toolbar" role="toolbar" aria-label="阅读工具">
         <div className="reader-toolbar-title">
           <span title={props.title}>{props.title}</span>

@@ -90,10 +90,6 @@ export function ReaderSession({
   const fullscreenBusy = useRef(false);
   const fullscreenRef = useRef(false);
   const count = chapterCount?.id === chapterId ? chapterCount.count : 0;
-  const chapterIndex = useMemo(
-    () => book.chapters.findIndex((chapter) => chapter.id === chapterId),
-    [book.chapters, chapterId],
-  );
   const layout = useMemo(
     // Reserve a small page slot even for tiny/zoomed-out images. At most eleven
     // pages can intersect the viewport, leaving room for the preceding page in
@@ -703,23 +699,8 @@ export function ReaderSession({
           </div>
         )}
       </div>
-      {atEnd && (
-        <div className="reader-chapter-end" role="status">
-          <span>
-            {chapterIndex === book.chapters.length - 1
-              ? "本书已到最后一页"
-              : "本章已到最后一页"}
-          </span>
-          {chapterIndex < book.chapters.length - 1 && (
-            <button
-              onClick={() => changeChapter(book.chapters[chapterIndex + 1].id)}
-            >
-              下一章
-            </button>
-          )}
-        </div>
-      )}
       <ReaderToolbar
+        atEnd={atEnd}
         title={book.title}
         chapters={book.chapters}
         chapterId={chapterId}

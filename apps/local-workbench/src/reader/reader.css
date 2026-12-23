@@ -66,13 +66,15 @@
   left: 0;
   right: 0;
   bottom: 0;
+  /* A real bottom edge receives hover. Controls extend above the edge
+     without taking any space from the chapter's scrollable viewport. */
   height: 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
 }
 .reader-toolbar {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
+  flex: none;
   padding: 14px 24px 18px;
   background: #15181eed;
   border-top: 1px solid #3c475b;
@@ -85,7 +87,7 @@
   pointer-events: none;
 }
 .reader-toolbar-zone:hover .reader-toolbar,
-.reader-toolbar:focus-within {
+.reader-toolbar-zone:focus-within .reader-toolbar {
   opacity: 1;
   transform: none;
   pointer-events: auto;
@@ -178,11 +180,13 @@ button.reader-page-number:hover {
   display: block;
   color: #ffce9c;
 }
+/* The hint follows the actual toolbar height, even when controls wrap.
+   Once dismissed it must not intercept clicks intended for the artwork. */
 .reader-chapter-end {
-  position: absolute;
-  bottom: 112px;
-  left: 50%;
-  transform: translateX(-50%);
+  flex: none;
+  align-self: center;
+  margin-bottom: 8px;
+  animation: reader-end-dismiss 0.15s ease 4s forwards;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -190,6 +194,16 @@ button.reader-page-number:hover {
   border-radius: 8px;
   background: #161a21ed;
   font-size: 14px;
+}
+@keyframes reader-end-dismiss {
+  to {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.reader-toolbar-zone:hover .reader-chapter-end,
+.reader-toolbar-zone:focus-within .reader-chapter-end {
+  animation: none;
 }
 @media (max-width: 900px) {
   .reader-toolbar-controls {
@@ -237,7 +251,6 @@ button.reader-page-number:hover {
     flex-basis: 65%;
   }
   .reader-chapter-end {
-    bottom: min(280px, 70vh);
     max-width: calc(100% - 20px);
     gap: 8px;
     padding: 8px;

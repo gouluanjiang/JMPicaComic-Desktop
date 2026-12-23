@@ -852,7 +852,31 @@ test("twenty known short pages at minimum zoom keep the final image visible befo
   expect(geometry.width).toBeCloseTo(geometry.viewportWidth * 0.25, 1);
   expect(geometry.height).toBeCloseTo(geometry.viewportHeight / 10, 1);
   expect(geometry.objectFit).toBe("contain");
+  // Advance the real dismissal animation without adding a timer to every CI
+  // run. The hint must release hit testing and remain keyboard accessible.
+  await viewport.focus();
+  const hint = page.locator(".reader-chapter-end");
+  const bottomBefore = await viewport.evaluate((element) => element.scrollTop);
+  await hint.evaluate((node) =>
+    node.getAnimations().forEach((animation) => animation.finish()),
+  );
+  await expect(hint).toHaveCSS("opacity", "0");
+  const next = page.getByRole("button", { name: "下一章", exact: true });
+  await expect(next).toHaveCSS("pointer-events", "none");
+  await page.keyboard.press("Tab");
+  await expect(next).toBeFocused();
+  await expect(hint).toHaveCSS("opacity", "1");
+  await expect(next).toHaveCSS("pointer-events", "auto");
+  await viewport.focus();
   await showToolbar(page);
+  const bar = await page
+    .getByRole("toolbar", { name: "阅读工具" })
+    .boundingBox();
+  const banner = await hint.boundingBox();
+  expect(bar!.y - banner!.y - banner!.height).toBeCloseTo(8, 0);
+  expect(await viewport.evaluate((element) => element.scrollTop)).toBe(
+    bottomBefore,
+  );
   await mkdir("visual-evidence", { recursive: true });
   await page.screenshot({
     path: "visual-evidence/reader-short-pages-minimum-zoom.png",
@@ -1098,6 +1122,15 @@ test("direct page entry and Home/End reach the whole chapter without saving part
   await viewport.focus();
   await page.keyboard.press("g");
   await expect(input).toBeFocused();
+  await input.fill("77");
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await expect(input).toBeFocused();
+  await input.press("End");
+  await expect(input).toHaveValue("77");
+  await viewport.focus();
+  await expect(number).toHaveText("1 / 50000");
+  await expect(number).toHaveAccessibleDescription(/第 1 页，共 50000 页/);
+  await page.keyboard.press("g");
   for (const value of ["0", "50001", "2.3", "1e2"]) {
     await input.fill(value);
     await input.press("Enter");
