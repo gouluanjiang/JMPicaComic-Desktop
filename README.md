@@ -6,12 +6,12 @@
 
 **只看你关注的作者更新了什么：隔一个月回来，点一下就能查出这段时间的新作。**
 
-[![最新版本](https://img.shields.io/github/v/release/gouluanjiang/JMPicaComic-Desktop?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC)](https://github.com/gouluanjiang/JMPicaComic-Desktop/releases/latest)
+[![最新版本](https://img.shields.io/github/v/release/gouluanjiang/JMPicaComic-Desktop?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC)](https://github.com/gouluanjiang/JMPicaComic-Desktop/releases/tag/v1.5.0)
 ![平台](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20x64-blue)
 [![下载量](https://img.shields.io/github/downloads/gouluanjiang/JMPicaComic-Desktop/total?label=%E4%B8%8B%E8%BD%BD%E9%87%8F)](https://github.com/gouluanjiang/JMPicaComic-Desktop/releases)
 [![许可](https://img.shields.io/github/license/gouluanjiang/JMPicaComic-Desktop?label=%E8%AE%B8%E5%8F%AF)](LICENSE)
 
-**[下载最新版](https://github.com/gouluanjiang/JMPicaComic-Desktop/releases/latest)** · [快速开始](#快速开始) · [使用教程](#使用教程) · [常见问题](#常见问题) · [问题反馈](https://github.com/gouluanjiang/JMPicaComic-Desktop/issues/new/choose)
+**[下载最新版](https://github.com/gouluanjiang/JMPicaComic-Desktop/releases/tag/v1.5.0)** · [快速开始](#快速开始) · [使用教程](#使用教程) · [常见问题](#常见问题) · [问题反馈](https://github.com/gouluanjiang/JMPicaComic-Desktop/issues/new/choose)
 
 </div>
 
@@ -52,13 +52,13 @@
 
 ## 快速开始
 
-1. 从[发行页](https://github.com/gouluanjiang/JMPicaComic-Desktop/releases/latest)下载 `MangaMonitor.Dev_<版本>_x64-setup.exe`，可用同页的 `SHA256SUMS.txt` 核对文件。
+1. 从[发行页](https://github.com/gouluanjiang/JMPicaComic-Desktop/releases/tag/v1.5.0)下载 `MangaMonitor.Dev_<版本>_x64-setup.exe`，可用同页的 `SHA256SUMS.txt` 核对文件。
 2. 关闭正在运行的程序和阅读小窗，然后运行安装包。
 3. 打开“设置 → 漫画库”，选择你的漫画文件夹。已有漫画不用搬迁。
 4. 打开“设置 → 账号与收藏”，连接 JM 和哔咔。
 5. 关注几位作者，然后到“作者更新”点击“一键检查全部关注作者”。
 
-**升级：** 1.2.0 起可以直接在软件内更新（见[软件更新](#软件更新)）。1.1.0 和更早的版本需要先手动安装一次新版，安装前请关闭所有窗口。
+**升级到 1.5.0 请手动安装。** 先备份数据，暂停下载并退出全部窗口，直接运行新版安装包。软件内更新仅提供已签名的版本。
 
 **运行环境：** Windows x64，需要 Microsoft Edge WebView2，缺少时安装程序可能会联网下载。
 
@@ -273,7 +273,7 @@
 
 ### ASMR 分区
 
-开发中。想在同一个程序里听 ASMR，不用另开浏览器。内容来自 asmr.one，浏览和播放都不需要账号；音频和视频直接在线播放，不会保存到电脑上。
+开发中。想在同一个程序里听 ASMR，不用另开浏览器。内容来自 asmr.one，浏览和播放都不需要账号；可以在线播放，也可以在作品详情中点击“文件”旁的“下载”，勾选要保存的文件。首次下载时选择独立的 ASMR 文件夹。
 
 <p align="center"><img src="https://github.com/gouluanjiang/JMPicaComic-Desktop/releases/download/v1.4.0/screenshot-asmr.jpg" alt="ASMR 分区：热门作品和全部作品" width="820"></p>
 
@@ -393,7 +393,7 @@
 - **报告安全问题：** 请按[安全策略](SECURITY.md)私下提交，不要公开发布。
 - **提交代码：** 请先阅读[贡献说明](CONTRIBUTING.md)。
 
-更多资料：[使用指南](docs/USER_GUIDE.md) · [开发约束](AGENTS.md) · [文档导航](docs/README.md) · [项目进度](docs/PROJECT_STATUS.md) · [1.4.2 版本说明](docs/RELEASE_NOTES_1.4.2.md) · [历史文档](docs/archive/README.md)
+更多资料：[使用指南](docs/USER_GUIDE.md) · [开发约束](AGENTS.md) · [文档导航](docs/README.md) · [项目进度](docs/PROJECT_STATUS.md) · [1.5.0 版本说明](docs/RELEASE_NOTES_1.5.0.md) · [历史文档](docs/archive/README.md)
 
 历史文档不代表当前路线；已取消的自动匹配、手机名单和分类书单不会因此恢复。
 
@@ -401,7 +401,7 @@
 
 漫画部分功能稳定，持续维护；ASMR 分区仍在开发中。接下来的方向：
 
-- **ASMR 下载和本地库：** 把喜欢的作品保存到电脑上。
+- **ASMR 本地库**，用于管理已下载的作品。
 
 这里列出的是方向，还没有开始开发，也不代表发布日期。之前计划的“关注社团、声优、标签”改为直接使用 asmr.one 账号自带的收藏和播放列表，不再单独开发；视频来源也不再计划加入。
 
