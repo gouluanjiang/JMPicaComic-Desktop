@@ -673,7 +673,6 @@ export function LibraryWorkbench({
     active,
     enabled: Boolean(detail),
     root,
-    itemKeys: [],
   });
   useEffect(() => {
     setDetailId(null);

@@ -79,7 +79,10 @@ import { SourceError, sourceErrorMessage } from "./source-runtime.ts";
 import { CollectionReader } from "./source-collection.ts";
 import type { CollectionState } from "./source-collection.ts";
 import { VirtualSourceGrid } from "./VirtualSourceGrid.tsx";
-import type { SourceGridHandle } from "./VirtualSourceGrid.tsx";
+import type {
+  GridAnchor as Anchor,
+  SourceGridHandle,
+} from "./VirtualSourceGrid.tsx";
 import { getCoverCache } from "./source-cover-cache.ts";
 import {
   formatWorkDate,
@@ -127,7 +130,6 @@ export interface SourceWorkbenchProps {
   loadingAccounts?: boolean;
   searchHost?: HTMLElement | null;
 }
-type Anchor = { key: string; offset: number; scroll?: number };
 const scopeKey = (scope: SourceScope | null) =>
   scope ? scope.source + ":" + scope.sessionId : "";
 export function SourceWorkbench({
@@ -1531,7 +1533,6 @@ export function SourceWorkbench({
     active,
     enabled: !!detailRef,
     root: host,
-    itemKeys: [],
   });
   function grid(works: SourceWork[]) {
     return (

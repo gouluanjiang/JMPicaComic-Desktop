@@ -7,13 +7,9 @@ import {
   useState,
 } from "react";
 import type { ForwardedRef, ReactNode, Ref } from "react";
+import type { BrowseAnchor } from "./browse-session.ts";
 import { gridWindow } from "./source-grid-layout.ts";
-export interface GridAnchor {
-  key: string;
-  offset: number;
-  /** The page origin is stable even when content above the grid changes size. */
-  atTop?: boolean;
-}
+export type GridAnchor = BrowseAnchor;
 export interface SourceGridHandle {
   capture(preferred?: string): GridAnchor | null;
   restore(anchor: GridAnchor | null): void;
@@ -131,11 +127,14 @@ function Grid<T>(
     if (!pending.current) anchorIndex.current = index;
     return {
       key: data.itemKey(data.items[index]),
+      index,
       offset: value.offset + row * value.rowHeight - main.scrollTop,
       atTop: main.scrollTop === 0,
     };
   }
   function restore(anchor: GridAnchor | null) {
+    // locate() validates this slot before using it, including on later frames.
+    if (anchor?.index !== undefined) anchorIndex.current = anchor.index;
     pending.current = anchor;
     cancelAnimationFrame(restoreFrame.current);
     let attempts = 0;

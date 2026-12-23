@@ -21,6 +21,7 @@ import type { BrowsePosition } from "./browse-session.ts";
 import type { SourceScope } from "./source-types.ts";
 
 const noSessions: readonly SourceScope[] = [];
+const noItems: readonly string[] = [];
 
 export function useBrowseSessionState<T>(
   scope: string,
@@ -68,7 +69,7 @@ export function useBrowseSession({
   sessions = noSessions,
   root,
   grid,
-  itemKeys,
+  itemKeys = noItems,
 }: {
   scope: string;
   active: boolean;
@@ -77,7 +78,7 @@ export function useBrowseSession({
   sessions?: readonly SourceScope[];
   root: RefObject<HTMLElement | null>;
   grid?: RefObject<SourceGridHandle | null>;
-  itemKeys: readonly string[];
+  itemKeys?: readonly string[];
 }): void {
   const owner = useRef(Symbol("browse-list"));
   const sessionKeys = browseSessionKeys(sessions);
@@ -118,20 +119,27 @@ export function useBrowseSession({
     activeGrid?.restore(null);
     let frame = 0;
     const domAnchor = () => {
+      // Detail screens store just a scroll offset. The two nonvirtual lists
+      // (history and downloads) have variable-height rows in vertical order.
+      if (!live.current.itemKeys.length) return null;
+      const entries =
+        root.current?.querySelectorAll<HTMLElement>("[data-browse-key]");
+      if (!entries?.length) return null;
       const top = main.getBoundingClientRect().top;
-      const entries = Array.from(
-        root.current?.querySelectorAll<HTMLElement>("[data-browse-key]") ?? [],
-      );
-      const entry =
-        entries.find(
-          (element) => element.getBoundingClientRect().bottom > top,
-        ) ?? entries.at(-1);
-      return entry
-        ? {
-            key: entry.dataset.browseKey!,
-            offset: entry.getBoundingClientRect().top - top,
-          }
-        : null;
+      let low = 0,
+        high = entries.length - 1;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        if (entries[middle].getBoundingClientRect().bottom <= top)
+          low = middle + 1;
+        else high = middle;
+      }
+      const entry = entries[low];
+      return {
+        key: entry.dataset.browseKey!,
+        index: low,
+        offset: entry.getBoundingClientRect().top - top,
+      };
     };
     const save = createBrowsePositionSaver(scope, {
       owner: owner.current,
@@ -174,10 +182,16 @@ export function useBrowseSession({
       const anchor = resolveBrowseAnchor(position, live.current.itemKeys);
       if (anchor && grid?.current) grid.current.restore(anchor);
       else if (anchor) {
-        const entry = Array.from(
-          root.current?.querySelectorAll<HTMLElement>("[data-browse-key]") ??
-            [],
-        ).find((element) => element.dataset.browseKey === anchor.key);
+        const entries =
+          root.current?.querySelectorAll<HTMLElement>("[data-browse-key]");
+        const hinted =
+          anchor.index !== undefined ? entries?.[anchor.index] : undefined;
+        const entry =
+          hinted?.dataset.browseKey === anchor.key
+            ? hinted
+            : Array.from(entries ?? []).find(
+                (element) => element.dataset.browseKey === anchor.key,
+              );
         if (entry)
           main.scrollTop +=
             entry.getBoundingClientRect().top -
@@ -239,8 +253,9 @@ export function useBrowseSession({
     if (
       previous &&
       (waitingForItems.current ||
-        before.length !== itemKeys.length ||
-        before.some((key, index) => key !== itemKeys[index]))
+        (before !== itemKeys &&
+          (before.length !== itemKeys.length ||
+            before.some((key, index) => key !== itemKeys[index]))))
     )
       restore.current(previous);
     else if (!restoring.current) capture.current();

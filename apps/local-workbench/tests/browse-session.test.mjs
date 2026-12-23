@@ -324,3 +324,39 @@ test("scroll offsets reuse bounded neighbors only within the same list and ancho
   cache.forgetBrowseOwner(owner);
   assert.equal(cache.readBrowsePosition("test"), undefined);
 });
+
+test("a deep grid anchor skips the list prefix but never trusts a stale slot", async () => {
+  const cache = await freshCache();
+  const keys = Array.from({ length: 20000 }, (_, i) => "JM:" + i);
+  let reads = 0;
+  Object.defineProperty(keys, 0, {
+    get() {
+      reads++;
+      return "JM:0";
+    },
+  });
+  const anchor = { index: 15500, key: "JM:15500", offset: 17 };
+  const saved = cache.saveBrowsePosition("grid", {
+    anchor,
+    keys,
+    scroll: 500000,
+  });
+  assert.equal(cache.resolveBrowseAnchor(saved, keys), anchor);
+  assert.equal(reads, 0);
+  assert.ok(saved.keys.length <= cache.browseCacheLimits.keysPerPosition);
+  assert.ok(saved.keys.includes(anchor.key));
+  [keys[15500], keys[20]] = [keys[20], keys[15500]];
+  assert.deepEqual(cache.resolveBrowseAnchor(saved, keys), {
+    ...anchor,
+    index: 20,
+  });
+  assert.deepEqual(
+    cache.resolveBrowseAnchor(saved, [keys[15499], keys[15501]]),
+    {
+      ...anchor,
+      key: keys[15501],
+      index: 1,
+    },
+  );
+  assert.equal(cache.resolveBrowseAnchor(saved, [keys[15500]]), null);
+});
